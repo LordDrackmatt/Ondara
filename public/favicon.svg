@@ -1,1 +1,17 @@
-
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ondaraBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1312" />
+      <stop offset="100%" stop-color="#132522" />
+    </linearGradient>
+    <linearGradient id="ondaraRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="55%" stop-color="#1ED760" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#ondaraBg)" />
+  <circle cx="32" cy="32" r="21" fill="none" stroke="url(#ondaraRing)" stroke-width="5" stroke-linecap="round" stroke-dasharray="104 28" transform="rotate(-35 32 32)" />
+  <circle cx="32" cy="32" r="12" fill="none" stroke="url(#ondaraRing)" stroke-width="3.5" opacity="0.85" stroke-linecap="round" stroke-dasharray="56 20" transform="rotate(145 32 32)" />
+  <path d="M29 24.5L40.5 32L29 39.5V24.5Z" fill="url(#ondaraRing)" />
+</svg>
