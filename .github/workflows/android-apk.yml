@@ -1,0 +1,632 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Instalar dependencias del SDK de Android
+        run: |
+          SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(command -v sdkmanager)"
+          fi
+          yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDK_MANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Instalar dependencias de Node
+        run: npm install
+
+      - name: Compilar aplicación web
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || vars.CAPACITOR_SERVER_URL || '' }}
+        run: npm run build
+
+      - name: Generar proyecto Android con Capacitor
+        env:
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL || '' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          # Allow mixed/HTTP radio streams in Android WebView + background media playback service
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          if 'android:usesCleartextTraffic=' not in text:
+              text = text.replace(
+                  '<application',
+                  '<application\n        android:usesCleartextTraffic="true"',
+                  1,
+              )
+
+          required_perms = [
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              "android.permission.WAKE_LOCK",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_WIFI_STATE",
+          ]
+          perm_lines = []
+          for perm in required_perms:
+              if perm not in text:
+                  perm_lines.append(f'    <uses-permission android:name="{perm}" />')
+          if perm_lines:
+              text = text.replace(
+                  "</manifest>",
+                  "\n".join(perm_lines) + "\n</manifest>",
+                  1,
+              )
+
+          if "OndaraMediaService" not in text:
+              service_xml = (
+                  '        <service\n'
+                  '            android:name=".OndaraMediaService"\n'
+                  '            android:enabled="true"\n'
+                  '            android:exported="false"\n'
+                  '            android:foregroundServiceType="mediaPlayback" />\n'
+              )
+              text = text.replace("</application>", service_xml + "    </application>", 1)
+
+          manifest.write_text(text, encoding="utf-8")
+
+          # Generate native OndaraMediaService (Foreground Service + WakeLock + WifiLock + notification controls)
+          java_dir = Path("android/app/src/main/java/com/ondara/music")
+          java_dir.mkdir(parents=True, exist_ok=True)
+
+          service_java = """package com.ondara.music;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.net.wifi.WifiManager;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          public class OndaraMediaService extends Service {
+              public static final String CHANNEL_ID = "ondara_playback";
+              public static final int NOTIF_ID = 4041;
+              public static final String ACTION_UPDATE = "com.ondara.music.MEDIA_UPDATE";
+              public static final String ACTION_STOP = "com.ondara.music.MEDIA_STOP";
+              public static final String BROADCAST_MEDIA_ACTION = "com.ondara.music.MEDIA_BUTTON";
+
+              public static final String EXTRA_PLAYING = "playing";
+              public static final String EXTRA_TITLE = "title";
+              public static final String EXTRA_ARTIST = "artist";
+              public static final String EXTRA_IS_RADIO = "isRadio";
+              public static final String EXTRA_BUTTON = "button";
+
+              private PowerManager.WakeLock wakeLock;
+              private WifiManager.WifiLock wifiLock;
+              private boolean isForeground = false;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  createNotificationChannel();
+                  PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                  if (pm != null) {
+                      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ondara::PlaybackWakeLock");
+                      wakeLock.setReferenceCounted(false);
+                  }
+                  WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                  if (wm != null) {
+                      int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                          ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                          : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                      wifiLock = wm.createWifiLock(mode, "Ondara::PlaybackWifiLock");
+                      wifiLock.setReferenceCounted(false);
+                  }
+              }
+
+              private void createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                          NotificationChannel channel = new NotificationChannel(
+                              CHANNEL_ID,
+                              "Reproducción de Ondara",
+                              NotificationManager.IMPORTANCE_LOW
+                          );
+                          channel.setDescription("Mantiene la música y la radio sonando en segundo plano");
+                          channel.setShowBadge(false);
+                          channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                          nm.createNotificationChannel(channel);
+                      }
+                  }
+              }
+
+              private void acquireLocks() {
+                  try {
+                      if (wakeLock != null && !wakeLock.isHeld()) {
+                          wakeLock.acquire(12 * 60 * 60 * 1000L);
+                      }
+                  } catch (Throwable ignored) {}
+                  try {
+                      if (wifiLock != null && !wifiLock.isHeld()) {
+                          wifiLock.acquire();
+                      }
+                  } catch (Throwable ignored) {}
+              }
+
+              private void releaseLocks() {
+                  try {
+                      if (wakeLock != null && wakeLock.isHeld()) {
+                          wakeLock.release();
+                      }
+                  } catch (Throwable ignored) {}
+                  try {
+                      if (wifiLock != null && wifiLock.isHeld()) {
+                          wifiLock.release();
+                      }
+                  } catch (Throwable ignored) {}
+              }
+
+              private PendingIntent makeButtonIntent(String button, int requestCode) {
+                  Intent i = new Intent(BROADCAST_MEDIA_ACTION);
+                  i.setPackage(getPackageName());
+                  i.putExtra(EXTRA_BUTTON, button);
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  return PendingIntent.getBroadcast(this, requestCode, i, flags);
+              }
+
+              private Notification buildNotification(String title, String artist, boolean playing, boolean isRadio) {
+                  Intent openApp = new Intent(this, MainActivity.class);
+                  openApp.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  PendingIntent contentIntent = PendingIntent.getActivity(this, 100, openApp, flags);
+
+                  Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                      ? new Notification.Builder(this, CHANNEL_ID)
+                      : new Notification.Builder(this);
+
+                  int icon = getApplicationInfo().icon != 0
+                      ? getApplicationInfo().icon
+                      : android.R.drawable.ic_media_play;
+
+                  b.setSmallIcon(icon)
+                      .setContentTitle(title != null && !title.isEmpty() ? title : "Ondara")
+                      .setContentText(artist != null && !artist.isEmpty() ? artist : (isRadio ? "Radio en directo" : "Ondara"))
+                      .setContentIntent(contentIntent)
+                      .setOngoing(playing)
+                      .setOnlyAlertOnce(true)
+                      .setVisibility(Notification.VISIBILITY_PUBLIC);
+
+                  if (!isRadio) {
+                      b.addAction(new Notification.Action.Builder(
+                          android.R.drawable.ic_media_previous,
+                          "Anterior",
+                          makeButtonIntent("prev", 101)
+                      ).build());
+                  }
+                  b.addAction(new Notification.Action.Builder(
+                      playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                      playing ? "Pausar" : "Reproducir",
+                      makeButtonIntent("toggle", 102)
+                  ).build());
+                  if (!isRadio) {
+                      b.addAction(new Notification.Action.Builder(
+                          android.R.drawable.ic_media_next,
+                          "Siguiente",
+                          makeButtonIntent("next", 103)
+                      ).build());
+                  }
+
+                  return b.build();
+              }
+
+              private void startAsForeground(Notification notif) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                      } else {
+                          startForeground(NOTIF_ID, notif);
+                      }
+                      isForeground = true;
+                  } catch (Throwable ignored) {
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      if (nm != null) {
+                          nm.notify(NOTIF_ID, notif);
+                      }
+                  }
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+                      releaseLocks();
+                      if (isForeground) {
+                          stopForeground(Service.STOP_FOREGROUND_REMOVE);
+                          isForeground = false;
+                      }
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+
+                  boolean playing = intent.getBooleanExtra(EXTRA_PLAYING, false);
+                  String title = intent.getStringExtra(EXTRA_TITLE);
+                  String artist = intent.getStringExtra(EXTRA_ARTIST);
+                  boolean isRadio = intent.getBooleanExtra(EXTRA_IS_RADIO, false);
+
+                  Notification notif = buildNotification(title, artist, playing, isRadio);
+                  if (playing) {
+                      acquireLocks();
+                      startAsForeground(notif);
+                  } else {
+                      releaseLocks();
+                      if (isForeground) {
+                          stopForeground(Service.STOP_FOREGROUND_DETACH);
+                          isForeground = false;
+                      }
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      if (nm != null) {
+                          nm.notify(NOTIF_ID, notif);
+                      }
+                  }
+                  return START_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  releaseLocks();
+                  super.onDestroy();
+              }
+
+              @Override
+              public void onTaskRemoved(Intent rootIntent) {
+                  releaseLocks();
+                  stopForeground(Service.STOP_FOREGROUND_REMOVE);
+                  stopSelf();
+                  super.onTaskRemoved(rootIntent);
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+          }
+          """
+
+          main_java = """package com.ondara.music;
+
+          import android.Manifest;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private BroadcastReceiver mediaButtonReceiver;
+
+              private class PlaybackBridge {
+                  @JavascriptInterface
+                  public void updatePlayback(boolean playing, String title, String artist, boolean isRadio) {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent i = new Intent(MainActivity.this, OndaraMediaService.class);
+                              i.setAction(OndaraMediaService.ACTION_UPDATE);
+                              i.putExtra(OndaraMediaService.EXTRA_PLAYING, playing);
+                              i.putExtra(OndaraMediaService.EXTRA_TITLE, title);
+                              i.putExtra(OndaraMediaService.EXTRA_ARTIST, artist);
+                              i.putExtra(OndaraMediaService.EXTRA_IS_RADIO, isRadio);
+                              if (playing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  startForegroundService(i);
+                              } else {
+                                  startService(i);
+                              }
+                          } catch (Throwable ignored) {
+                              try {
+                                  Intent fallback = new Intent(MainActivity.this, OndaraMediaService.class);
+                                  fallback.setAction(OndaraMediaService.ACTION_UPDATE);
+                                  fallback.putExtra(OndaraMediaService.EXTRA_PLAYING, playing);
+                                  fallback.putExtra(OndaraMediaService.EXTRA_TITLE, title);
+                                  fallback.putExtra(OndaraMediaService.EXTRA_ARTIST, artist);
+                                  fallback.putExtra(OndaraMediaService.EXTRA_IS_RADIO, isRadio);
+                                  startService(fallback);
+                              } catch (Throwable ignored2) {}
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void stopPlayback() {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent i = new Intent(MainActivity.this, OndaraMediaService.class);
+                              i.setAction(OndaraMediaService.ACTION_STOP);
+                              startService(i);
+                          } catch (Throwable ignored) {}
+                      });
+                  }
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4042);
+                      }
+                  }
+
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      WebView wv = getBridge().getWebView();
+                      WebSettings settings = wv.getSettings();
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                      wv.addJavascriptInterface(new PlaybackBridge(), "OndaraNativePlayback");
+                  }
+
+                  mediaButtonReceiver = new BroadcastReceiver() {
+                      @Override
+                      public void onReceive(Context context, Intent intent) {
+                          String btn = intent.getStringExtra(OndaraMediaService.EXTRA_BUTTON);
+                          if (btn == null || getBridge() == null || getBridge().getWebView() == null) return;
+                          final String safeBtn = btn.replaceAll("[^a-z]", "");
+                          runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(
+                              "window.__ondaraNativeMediaAction && window.__ondaraNativeMediaAction('" + safeBtn + "')",
+                              null
+                          ));
+                      }
+                  };
+
+                  IntentFilter filter = new IntentFilter(OndaraMediaService.BROADCAST_MEDIA_ACTION);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      registerReceiver(mediaButtonReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                  } else {
+                      registerReceiver(mediaButtonReceiver, filter);
+                  }
+              }
+
+              @Override
+              public void onPause() {
+                  super.onPause();
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().resumeTimers();
+                  }
+              }
+
+              @Override
+              public void onStop() {
+                  super.onStop();
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().resumeTimers();
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (mediaButtonReceiver != null) {
+                      try {
+                          unregisterReceiver(mediaButtonReceiver);
+                      } catch (Throwable ignored) {}
+                      mediaButtonReceiver = null;
+                  }
+                  super.onDestroy();
+              }
+          }
+          """
+
+          (java_dir / "OndaraMediaService.java").write_text(service_java, encoding="utf-8")
+          (java_dir / "MainActivity.java").write_text(main_java, encoding="utf-8")
+
+          # Auto-increment versionCode/versionName so APKs update in place without uninstalling
+          build_num = int(os.environ.get("BUILD_NUMBER", "1"))
+          gradle = Path("android/app/build.gradle")
+          gtext = gradle.read_text(encoding="utf-8")
+          gtext = re.sub(r'versionCode\s+\d+', f'versionCode {build_num}', gtext)
+          gtext = re.sub(r'versionName\s+"[^"]*"', f'versionName "1.0.{build_num}"', gtext)
+          gradle.write_text(gtext, encoding="utf-8")
+
+          # Prevent Android 15/16 edge-to-edge enforcement from covering WebView controls
+          styles = Path("android/app/src/main/res/values/styles.xml")
+          if styles.exists():
+              stext = styles.read_text(encoding="utf-8")
+              if "windowOptOutEdgeToEdgeEnforcement" not in stext:
+                  stext = re.sub(
+                      r'(<style[^>]*name="AppTheme"[^>]*>)',
+                      r'\1\n        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>',
+                      stext,
+                      count=1,
+                  )
+                  styles.write_text(stext, encoding="utf-8")
+          PY
+          npx cap sync android
+
+      - name: Preparar firma persistente (opcional)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/ondara-release.jks
+            cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("ondara-release.jks")
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          GRADLE
+            echo "use_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Conservar firma debug entre compilaciones
+        if: steps.signing.outputs.use_release != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: ondara-debug-keystore-v1
+
+      - name: Asegurar keystore debug fijo y vincularlo en Gradle
+        if: steps.signing.outputs.use_release != 'true'
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "ONDARA_DEBUG_KEYSTORE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path("android/app/build.gradle")
+          gtext = gradle.read_text(encoding="utf-8")
+          marker = "// ondara-fixed-debug-signing"
+          if marker not in gtext:
+              snippet = """
+          // ondara-fixed-debug-signing
+          android {
+              signingConfigs {
+                  ondaraDebug {
+                      storeFile file(System.getenv("ONDARA_DEBUG_KEYSTORE"))
+                      storePassword "android"
+                      keyAlias "androiddebugkey"
+                      keyPassword "android"
+                  }
+              }
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.ondaraDebug
+                  }
+              }
+          }
+          """
+              gradle.write_text(gtext + snippet, encoding="utf-8")
+          PY
+
+      - name: Compilar APK de Android
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ONDARA_DEBUG_KEYSTORE: ${{ env.ONDARA_DEBUG_KEYSTORE }}
+        run: |
+          chmod +x gradlew
+          if [ "${{ steps.signing.outputs.use_release }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../ondara-android.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../ondara-android.apk
+          fi
+
+      - name: Verificar versión y firma real del APK
+        id: apk_info
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)"
+          fi
+          APK_SHA_RAW="$("$APKSIGNER" verify --print-certs ondara-android.apk | grep -m1 'SHA-256 digest:' | awk '{print toupper($NF)}' || true)"
+          if [ "${{ steps.signing.outputs.use_release }}" = "true" ]; then
+            KS_SHA_RAW="$(keytool -list -v -keystore android/app/ondara-release.jks -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" -alias "${{ secrets.ANDROID_KEY_ALIAS }}" 2>/dev/null | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr '[:lower:]' '[:upper:]' || true)"
+          else
+            KS_SHA_RAW="$(keytool -list -v -keystore "$ONDARA_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr '[:lower:]' '[:upper:]' || true)"
+          fi
+          echo "Keystore SHA-256: ${KS_SHA_RAW:-desconocido}"
+          echo "APK real SHA-256: ${APK_SHA_RAW:-desconocido}"
+          if [ -n "$KS_SHA_RAW" ] && [ -n "$APK_SHA_RAW" ] && [ "$KS_SHA_RAW" != "$APK_SHA_RAW" ]; then
+            echo "::error::El APK NO se firmó con el keystore persistente (esperado $KS_SHA_RAW, real $APK_SHA_RAW)."
+            exit 1
+          fi
+          CERT_SHA="$(echo "${APK_SHA_RAW:-$KS_SHA_RAW}" | sed 's/../&:/g;s/:$//')"
+          SHORT_SHA="${CERT_SHA:0:17}"
+          echo "sha256_short=${SHORT_SHA:-desconocido}" >> "$GITHUB_OUTPUT"
+          echo "### APK generado: \`ondara-android.apk\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Versión: \`1.0.${{ github.run_number }}\` (\`versionCode ${{ github.run_number }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Firma SHA-256 real del APK: \`${CERT_SHA:-desconocido}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Descarga directa: https://github.com/${{ github.repository }}/releases/download/latest/ondara-android.apk" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir APK descargable
+        uses: actions/upload-artifact@v7
+        with:
+          name: ondara-android-apk
+          path: ondara-android.apk
+          retention-days: 30
+
+      - name: Publicar APK directo en Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest"
+          NOTES="APK de Ondara (versión 1.0.${{ github.run_number }}, firma real ${{ steps.apk_info.outputs.sha256_short }}). Descarga e instala ondara-android.apk directamente."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Ondara Android (Última versión)" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" --title "Ondara Android (Última versión)" --notes "$NOTES" --latest
+          fi
+          gh release upload "$TAG" ondara-android.apk --clobber
