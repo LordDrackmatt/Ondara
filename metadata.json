@@ -1,0 +1,6 @@
+{
+  "name": "Ondara",
+  "description": "Reproductor de música sin anuncios con descargas para escuchar sin conexión, audio Hi-Fi, modo aleatorio ilimitado, letras sincronizadas en tiempo real y listas personalizadas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
