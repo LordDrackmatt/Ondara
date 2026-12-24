@@ -6,12 +6,12 @@ import { fileURLToPath } from 'url';
 import {
   buildExpandedSearchQueries,
   getPrimaryArtist,
-  isCandidateLiveClean,
-  isCandidateSpokenOrNonMusicClean,
+  isCandidateUnwantedVersion,
   isDurationWithinBounds,
   normalizeIsrc,
   normalizeTrackText,
   scoreTrackCandidate,
+  SPOKEN_OR_NON_MUSIC_RE,
   stripVersionTags,
   EXPLICIT_LIVE_REQUEST_RE as MATCH_EXPLICIT_LIVE_REQUEST_RE,
   type TrackMatchEvaluation,
@@ -921,7 +921,7 @@ function registerApiRoutes(app: express.Express) {
       albumTitle: albumTitle || undefined,
     };
 
-    const cacheKey = `${normalizeTrackText(artist)}|${normalizeTrackText(title)}|${Math.round(targetDuration / 10)}|${allowLive ? '1' : '0'}|${isrc}`;
+    const cacheKey = `v2|${normalizeTrackText(artist)}|${normalizeTrackText(title)}|${Math.round(targetDuration / 10)}|${allowLive ? '1' : '0'}|${isrc}`;
     if (!forceRefresh && !excludeSource) {
       const cachedEntry = serverAudioResolveCache.get(cacheKey);
       if (cachedEntry && Date.now() < cachedEntry.expiresAt) {
@@ -946,15 +946,19 @@ function registerApiRoutes(app: express.Express) {
     };
 
     const cleanedReqTitle = stripVersionTags(title) || title;
+    const effectiveAllowLive = allowLive && MATCH_EXPLICIT_LIVE_REQUEST_RE.test(title);
     const isAllowedCand = (item: ResolvedServerStream | null): item is ResolvedServerStream => {
       if (!item || !item.url || item.duration < 55) return false;
       if (!isDurationWithinBounds(item.duration, targetDuration > 55 ? Math.round(targetDuration) : 0)) {
         return false;
       }
-      if (!allowLive && !MATCH_EXPLICIT_LIVE_REQUEST_RE.test(title) && isCandidateLiveClean(item.title, cleanedReqTitle, item.uploader)) {
-        return false;
-      }
-      if (isCandidateSpokenOrNonMusicClean(item.title, cleanedReqTitle, item.uploader)) {
+      if (
+        isCandidateUnwantedVersion(item.title, cleanedReqTitle, title, {
+          uploader: item.uploader,
+          allowLive: effectiveAllowLive,
+          artist,
+        })
+      ) {
         return false;
       }
       if (excludeSource && item.source === excludeSource) return false;
@@ -1290,18 +1294,6 @@ function registerApiRoutes(app: express.Express) {
 let cachedScClientId: { id: string; fetchedAt: number } | null = null;
 let inflightScClientPromise: Promise<string | null> | null = null;
 
-const SC_ALT_VERSION_RE =
-  /\b(remix|rmx|mashup|mushup|re-?stylized|bootleg|flip|rework|remake|tecnomelody|techno|hardstyle|speed\s*garage|breakbeat|house\s+tribal|rumbaton|orchestral|improvisation|play\s*along|gachi|slowed|reverb|sped\s*up|nightcore|8d|bass\s*boosted|earrape|chipmunk|8[\s-]?bit|chiptune|midi|karaoke|instrumental|instrumentals|inst|minus\s+one|sin\s+voz|backing\s+track|acapella|a\s+cappella|cover|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|tribute|parody|acoustic|ac[uú]stico|piano\s+version|live|en\s+vivo|en\s+directo|concert|demo|rehearsal|ensayo|snippet|snip|preview|teaser|intro|outro|dj\s+set|interpretation|48k|64k|full\s+album|album\s+completo|disco\s+completo|megamix|non\s*stop|mixtape)\b/i;
-
-const COVER_OR_INST_RE =
-  /\b(karaoke|instrumental|instrumentals|instrumentalstv|backing\s+track|minus\s+one|sin\s+voz|acapella|a\s+cappella|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|synth\s+cover|\bcover\b|tribute|parody|8[\s-]?bit|chiptune|midi|stems?|play\s*along|gachi)\b/i;
-
-const SPOKEN_OR_NON_MUSIC_RE =
-  /\b(podcast|podcasts|episode|episodio|ep\s*\.?\s*\d{2,}|talk\s+show|radio\s+show|interview|entrevista|charla|debate|commentary|comentario|reaction|reacci[oó]n|reacts\s+to|first\s+listen|review|rese[nñ]a|unboxing|documentary|documental|audiobook|audiolibro|dramatic\s+reading|lecture|conferencia|sermon|discurso|speech|keynote|press\s+conference|rueda\s+de\s+prensa|official\s+address|minister\s+of\s+state|mon[oó]logo|stand\s*up|noticia|noticias|breaking\s+news|news\s+update|daily\s+news|tutorial|lesson|lecci[oó]n|how\s+to\s+play|guitar\s+tab|drum\s+tab|bass\s+tab|guitar\s+demo|amp\s+demo|tone\s+test|gear\s+demo|playthrough|gameplay|walkthrough|full\s+album|album\s+completo|disco\s+completo|phone\s+recording|audience\s+recording|camrip|earrape|ear\s+rape|bass\s*boost(?:ed)?|bass\s*busted|bassboosted|chipmunk|shitpost|meme\s+version|but\s+it\s*s)\b/i;
-
-const UPLOADER_BLOCKED_RE =
-  /\b(podcast|podcasts|audiobook|audiolibro|breaking\s+news|news\s+update|daily\s+news|talk\s+show|unboxing)\b/i;
-
 const DM_BLOCKED_CHANNELS = new Set([
   'news',
   'tech',
@@ -1326,73 +1318,6 @@ const PEER_BLOCKED_CATEGORIES = new Set([
   18, // Food
 ]);
 
-const LIVE_VERSION_RE =
-  /\b(live|en\s+vivo|en\s+directo|al\s+vivo|ao\s+vivo|in\s+concert|concert|concierto|unplugged|dvd|live\s+at|live\s+in|live\s+from|live\s+on|live\s+session|sesi[oó]n\s+en\s+vivo|ac[uú]stico\s+en\s+vivo|tiny\s+desk|soundcheck|gira|world\s+tour|bootleg|direto|directo|festival)\b/i;
-
-const EXPLICIT_LIVE_REQUEST_RE =
-  /(\(|\[|[-–—]\s*)(?:live|en\s+vivo|en\s+directo|al\s+vivo|ao\s+vivo|in\s+concert|concierto|unplugged|dvd|tiny\s+desk|live\s+at|live\s+in|live\s+from)\b|\b(en\s+vivo|en\s+directo|in\s+concert|live\s+at|live\s+in|live\s+from|unplugged|tiny\s+desk)\b/i;
-
-function isDurationWithinSongBounds(dur: number, targetDur: number): boolean {
-  if (!Number.isFinite(dur) || dur < 55) return false;
-  if (targetDur > 55) {
-    if (dur < targetDur * 0.58) return false;
-    const maxDur = Math.max(targetDur * 1.45, targetDur + 90);
-    if (dur > maxDur) return false;
-    return true;
-  }
-  return dur <= 780;
-}
-
-function isCandidateCoverOrInst(candTitle: string, cleanedRequestedTitle: string): boolean {
-  const reqNorm = normalizeScText(cleanedRequestedTitle);
-  let titleRemainder = normalizeScText(candTitle);
-  if (reqNorm && titleRemainder.includes(reqNorm)) {
-    titleRemainder = titleRemainder.replace(reqNorm, ' ');
-  }
-  return COVER_OR_INST_RE.test(titleRemainder);
-}
-
-function isCandidateSpokenOrNonMusic(
-  candTitle: string,
-  cleanedRequestedTitle: string,
-  extraMeta = ''
-): boolean {
-  const reqNorm = normalizeScText(cleanedRequestedTitle);
-  let titleRemainder = normalizeScText(candTitle);
-  if (reqNorm && titleRemainder.includes(reqNorm)) {
-    titleRemainder = titleRemainder.replace(reqNorm, ' ');
-  }
-  if (SPOKEN_OR_NON_MUSIC_RE.test(titleRemainder)) return true;
-  if (extraMeta && UPLOADER_BLOCKED_RE.test(normalizeScText(extraMeta))) return true;
-  return false;
-}
-
-function isCandidateLiveVersion(
-  candTitle: string,
-  cleanedRequestedTitle: string,
-  extraMeta = ''
-): boolean {
-  const reqNorm = normalizeScText(cleanedRequestedTitle);
-  let titleRemainder = normalizeScText(candTitle);
-  // Strip the requested song title itself so genuine titles like "Live Forever" aren't blocked
-  if (reqNorm && titleRemainder.includes(reqNorm)) {
-    titleRemainder = titleRemainder.replace(reqNorm, ' ');
-  }
-  if (LIVE_VERSION_RE.test(titleRemainder)) return true;
-  if (extraMeta && LIVE_VERSION_RE.test(normalizeScText(extraMeta))) return true;
-  return false;
-}
-
-function normalizeScText(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function cleanScTitle(title: string): string {
   return title
     .replace(
@@ -1412,7 +1337,7 @@ function scTokens(s: string): string[] {
     'of', 'in', 'on', 'to', 'at', 'by', 'is', 'it', 'be', 'as', 'or', 'an',
     'de', 'del', 'la', 'el', 'los', 'las', 'una', 'con', 'por', 'para',
   ]);
-  const all = normalizeScText(s).split(' ').filter((tok) => tok.length >= 2);
+  const all = normalizeTrackText(s).split(' ').filter((tok) => tok.length >= 2);
   const filtered = all.filter((tok) => !stop.has(tok));
   return filtered.length > 0 ? filtered : all;
 }
@@ -1503,6 +1428,7 @@ interface SoundCloudTrackRaw {
   policy?: string;
   label_name?: string;
   tag_list?: string;
+  genre?: string;
   description?: string;
   publisher_metadata?: {
     artist?: string;
@@ -1620,6 +1546,8 @@ async function resolveSoundCloudFullTrack(
         albumTitle: item.publisher_metadata?.album_title || '',
         labelName: item.label_name || '',
         tagList: item.tag_list || '',
+        genre: item.genre || '',
+        description: item.description || '',
         durationSec: dur,
         isrc: item.publisher_metadata?.isrc,
         verified: Boolean(item.user?.verified),
@@ -1765,7 +1693,7 @@ async function resolveDailymotionFullTrack(
         const searchRes = await fetch(
           `https://api.dailymotion.com/videos?search=${encodeURIComponent(
             query
-          )}&fields=id,title,duration,channel,owner.screenname&limit=20`,
+          )}&fields=id,title,duration,channel,owner.screenname,description&limit=20`,
           { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(6500) }
         );
         if (!searchRes.ok) continue;
@@ -1775,6 +1703,7 @@ async function resolveDailymotionFullTrack(
             title?: string;
             duration?: number;
             channel?: string;
+            description?: string;
             'owner.screenname'?: string;
           }>;
         };
@@ -1793,6 +1722,7 @@ async function resolveDailymotionFullTrack(
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candOwner,
+            description: item.description || '',
             durationSec: dur,
             extraBonus: dmChannel === 'music' ? 16 : 0,
           });
@@ -1906,6 +1836,8 @@ async function resolveHearthisFullTrack(
         for (const item of data as Array<{
           title?: string;
           duration?: string | number;
+          genre?: string;
+          description?: string;
           stream_url?: string;
           user?: { username?: string };
         }>) {
@@ -1919,6 +1851,8 @@ async function resolveHearthisFullTrack(
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUser,
+            genre: item.genre || '',
+            description: item.description || '',
             durationSec: dur,
           });
           if (!evaluation.accepted) continue;
@@ -2037,6 +1971,7 @@ async function resolvePeerTubeFullTrack(
             uuid?: string;
             name?: string;
             duration?: number;
+            description?: string;
             category?: { id?: number };
             channel?: { displayName?: string; name?: string; host?: string };
             account?: { displayName?: string; name?: string; host?: string };
@@ -2070,6 +2005,7 @@ async function resolvePeerTubeFullTrack(
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUploader,
+            description: item.description || '',
             durationSec: dur,
             extraBonus: peerCat === 1 ? 14 : 0,
           });
@@ -2366,6 +2302,8 @@ async function resolveAudiusFullTrack(
             id?: string;
             title?: string;
             duration?: number;
+            genre?: string;
+            description?: string;
             isrc?: string;
             is_streamable?: boolean;
             is_stream_gated?: boolean;
@@ -2384,6 +2322,8 @@ async function resolveAudiusFullTrack(
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUser,
+            genre: item.genre || '',
+            description: item.description || '',
             durationSec: dur,
             isrc: item.isrc,
             verified: Boolean(item.user?.is_verified),
