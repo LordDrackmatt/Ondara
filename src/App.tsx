@@ -111,8 +111,7 @@ import { SpotifyImportedBundle } from './services/spotifyImportApi';
 import { RadioView } from './components/RadioView';
 import { isDmProxyUrl, getApiBaseUrl, isNativePlatform } from './utils/apiBase';
 import {
-  EXPLICIT_LIVE_REQUEST_RE,
-  isCandidateLiveClean,
+  isCandidateUnwantedVersion,
   stripVersionTags,
 } from './utils/trackMatching';
 
@@ -227,14 +226,18 @@ function loadPersistedState(): PersistedState {
                 isDmProxyUrl(t.previewUrl!) &&
                 isNativePlatform() &&
                 !getApiBaseUrl();
-              const isUnrequestedLive =
+              const isUnwantedVersion =
                 Boolean(t.resolvedStreamTitle) &&
-                !EXPLICIT_LIVE_REQUEST_RE.test(t.title) &&
-                isCandidateLiveClean(t.resolvedStreamTitle!, stripVersionTags(t.title) || t.title);
+                isCandidateUnwantedVersion(
+                  t.resolvedStreamTitle!,
+                  stripVersionTags(t.title) || t.title,
+                  t.title,
+                  { artist: t.artistName }
+                );
               const isBadStoredStream =
                 isExpiringSigned ||
                 isUnreachableProxy ||
-                isUnrequestedLive ||
+                isUnwantedVersion ||
                 !isAllowedPersistedSource(t.streamSource) ||
                 !t.previewUrl ||
                 t.isPreview ||
