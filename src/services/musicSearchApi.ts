@@ -7,9 +7,7 @@ import {
   buildTrackDedupeKey,
   detectVersionFlags,
   getPrimaryArtist,
-  isCandidateCoverOrInstClean,
-  isCandidateLiveClean,
-  isCandidateSpokenOrNonMusicClean,
+  isCandidateUnwantedVersion,
   isDurationWithinBounds,
   normalizeIsrc,
   normalizeTrackText,
@@ -314,7 +312,7 @@ export function isFullLengthSource(src?: Track['streamSource']): boolean {
   );
 }
 
-const STREAM_CACHE_STORAGE_KEY = 'ondara_stream_cache_v5';
+const STREAM_CACHE_STORAGE_KEY = 'ondara_stream_cache_v6';
 const STREAM_CACHE_MAX_ENTRIES = 600;
 const EXPIRING_STREAM_TTL_MS = 35 * 60_000;
 const PERMANENT_STREAM_TTL_MS = 7 * 24 * 3600_000;
@@ -841,16 +839,16 @@ export async function findFullStreamMatch(
 
   const isStandaloneNative = isNativePlatform() && !getApiBaseUrl();
   const persistedReqClean = cleanTrackTitleForSearch(track.title) || track.title;
-  const persistedIsLive =
-    MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title) ||
-    LIVE_VERSION_RE.test(normalizeTrackText(track.albumTitle || ''));
+  const persistedIsLive = MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title);
   const persistedIsUnreachableProxy = Boolean(
     track.previewUrl && isStandaloneNative && isDmProxyUrl(track.previewUrl)
   );
-  const persistedIsUnwantedLive = Boolean(
+  const persistedIsUnwantedVersion = Boolean(
     track.resolvedStreamTitle &&
-      !persistedIsLive &&
-      isCandidateLiveClean(track.resolvedStreamTitle, persistedReqClean, track.artistName)
+      isCandidateUnwantedVersion(track.resolvedStreamTitle, persistedReqClean, track.title, {
+        artist: track.artistName,
+        allowLive: persistedIsLive,
+      })
   );
 
   // If the caller isn't forcing a refresh and the track already has a non-expired full-length URL, reuse it directly
@@ -859,7 +857,8 @@ export async function findFullStreamMatch(
     isFullSource &&
     track.previewUrl &&
     !persistedIsUnreachableProxy &&
-    !persistedIsUnwantedLive &&
+    !persistedIsUnwantedVersion &&
+    !track.resolvedIsRemix &&
     !isPersistedStreamLikelyExpired(track.previewUrl)
   ) {
     return {
@@ -889,11 +888,10 @@ export async function findFullStreamMatch(
 
   const cleanTitle = stripVersionTags(track.title) || track.title;
   const primaryArtist = getPrimaryArtist(track.artistName);
-  const originalIsAlt = ALT_VERSION_RE.test(track.title);
-  const originalIsInstrumental = LOW_QUALITY_RE.test(track.title);
-  const originalIsLive =
-    MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title) ||
-    LIVE_VERSION_RE.test(normalizeTrackText(track.albumTitle || ''));
+  const reqFlags = detectVersionFlags(track.title);
+  const originalIsLive = MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title);
+  const originalIsAlt =
+    reqFlags.isRemix || reqFlags.isAcoustic || reqFlags.isInstrumental || reqFlags.isCover || reqFlags.isDemo;
   const targetDur = track.fullDuration && track.fullDuration > 55 ? track.fullDuration : 0;
 
   const matchMeta: NativeMatchMeta = {
@@ -916,12 +914,13 @@ export async function findFullStreamMatch(
     if (!cand || !cand.stream.url) return false;
     if (!isDurationWithinBounds(cand.stream.duration, targetDur)) return false;
     if (excludeSource && cand.stream.source === excludeSource) return false;
-    if (!originalIsLive && isCandidateLiveClean(cand.stream.title, cleanTitle, cand.stream.uploader)) return false;
-    if (isCandidateSpokenOrNonMusicClean(cand.stream.title, cleanTitle, cand.stream.uploader)) return false;
+    if (!originalIsAlt && !originalIsLive && cand.stream.isRemix) return false;
     if (
-      !originalIsInstrumental &&
-      !originalIsAlt &&
-      isCandidateCoverOrInstClean(cand.stream.title, cleanTitle)
+      isCandidateUnwantedVersion(cand.stream.title, cleanTitle, track.title, {
+        uploader: cand.stream.uploader,
+        allowLive: originalIsLive,
+        artist: track.artistName,
+      })
     ) {
       return false;
     }
@@ -1220,11 +1219,14 @@ function deduplicateCatalogTracks(list: Track[], queryNorm: string): Track[] {
 
   const deduped = Array.from(byKey.values());
   if (!queryNorm) return deduped;
-  const queryAskedAlt = /\b(live|en vivo|remix|acoustic|acustico|instrumental|cover|demo|karaoke)\b/i.test(queryNorm);
+  const queryAskedAlt = /\b(live|en vivo|en directo|directo|ao vivo|unplugged|remix|rmx|acoustic|acustico|acustica|instrumental|karaoke|cover|tribute|tributo|demo)\b/i.test(queryNorm);
   if (queryAskedAlt) return deduped;
 
-  // Keep studio/remaster versions ahead of live/remix/acoustic/cover/demo alternates
-  return deduped.sort((a, b) => {
+  // Hide unsolicited live/cover/instrumental/karaoke/remix/acoustic/demo tracks when studio matches exist
+  const studioOnly = deduped.filter((t) => !t.isAltVersion);
+  const pool = studioOnly.length > 0 ? studioOnly : deduped;
+
+  return pool.sort((a, b) => {
     const aAlt = a.isAltVersion ? 1 : 0;
     const bAlt = b.isAltVersion ? 1 : 0;
     if (aAlt !== bAlt) return aAlt - bAlt;
@@ -1798,18 +1800,19 @@ export function isTrackLikelyProblematic(
   if (track.isPreview) return true;
   if ((track.fullDuration || track.duration || 0) < 55) return true;
   const isStandaloneNative = isNativePlatform() && !getApiBaseUrl();
+  const reqClean = cleanTrackTitleForSearch(track.title) || track.title;
+  const reqIsLive = MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title);
   if (resolved) {
     if (!resolved.url || resolved.duration < 55) return true;
     if (isStandaloneNative && isDmProxyUrl(resolved.url)) return true;
     if (isPersistedStreamLikelyExpired(resolved.url, resolved.resolvedAt)) return true;
-    const reqClean = cleanTrackTitleForSearch(track.title) || track.title;
-    const reqIsLive =
-      MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title) ||
-      LIVE_VERSION_RE.test(normalizeTrackText(track.albumTitle || ''));
-    const reqIsAlt = ALT_VERSION_RE.test(track.title) || LOW_QUALITY_RE.test(track.title);
-    if (!reqIsLive && isCandidateLiveClean(resolved.title, reqClean, resolved.uploader)) return true;
-    if (!reqIsAlt && isCandidateCoverOrInst(resolved.title, reqClean)) return true;
-    if (isCandidateSpokenOrNonMusic(resolved.title, reqClean, resolved.uploader)) {
+    if (
+      isCandidateUnwantedVersion(resolved.title, reqClean, track.title, {
+        uploader: resolved.uploader,
+        allowLive: reqIsLive,
+        artist: track.artistName,
+      })
+    ) {
       return true;
     }
     return false;
@@ -1818,15 +1821,13 @@ export function isTrackLikelyProblematic(
   if (!hasPersistedFull) return true;
   if (isStandaloneNative && isDmProxyUrl(track.previewUrl || '')) return true;
   if (isPersistedStreamLikelyExpired(track.previewUrl)) return true;
+  if (track.resolvedIsRemix) return true;
   if (
     track.resolvedStreamTitle &&
-    !MATCH_EXPLICIT_LIVE_REQUEST_RE.test(track.title) &&
-    !LIVE_VERSION_RE.test(normalizeTrackText(track.albumTitle || '')) &&
-    isCandidateLiveClean(
-      track.resolvedStreamTitle,
-      cleanTrackTitleForSearch(track.title) || track.title,
-      track.artistName
-    )
+    isCandidateUnwantedVersion(track.resolvedStreamTitle, reqClean, track.title, {
+      artist: track.artistName,
+      allowLive: reqIsLive,
+    })
   ) {
     return true;
   }

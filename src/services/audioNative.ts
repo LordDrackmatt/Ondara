@@ -184,6 +184,7 @@ interface ScTrack {
   policy?: string;
   label_name?: string;
   tag_list?: string;
+  genre?: string;
   description?: string;
   publisher_metadata?: { artist?: string; album_title?: string; isrc?: string };
   user?: { username?: string; verified?: boolean };
@@ -254,6 +255,8 @@ async function resolveNativeSoundCloud(
           albumTitle: item.publisher_metadata?.album_title || '',
           labelName: item.label_name || '',
           tagList: item.tag_list || '',
+          genre: item.genre || '',
+          description: item.description || '',
           durationSec: dur,
           isrc: item.publisher_metadata?.isrc,
           verified: Boolean(item.user?.verified),
@@ -372,10 +375,11 @@ async function resolveNativeDailymotion(
             title?: string;
             duration?: number;
             channel?: string;
+            description?: string;
             'owner.screenname'?: string;
           }>;
         }>(
-          `https://api.dailymotion.com/videos?search=${encodeURIComponent(query)}&fields=id,title,duration,channel,owner.screenname&limit=20`
+          `https://api.dailymotion.com/videos?search=${encodeURIComponent(query)}&fields=id,title,duration,channel,owner.screenname,description&limit=20`
         );
         const list = Array.isArray(searchRes.data?.list) ? searchRes.data!.list! : [];
 
@@ -393,6 +397,7 @@ async function resolveNativeDailymotion(
           const evalRes = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candOwner,
+            description: item.description || '',
             durationSec: dur,
             extraBonus: dmChannel === 'music' ? 18 : 0,
           });
@@ -580,6 +585,8 @@ async function resolveNativeHearthis(
           Array<{
             title?: string;
             duration?: string | number;
+            genre?: string;
+            description?: string;
             stream_url?: string;
             user?: { username?: string };
           }>
@@ -596,6 +603,8 @@ async function resolveNativeHearthis(
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUser,
+            genre: item.genre || '',
+            description: item.description || '',
             durationSec: dur,
           });
           if (!evaluation.accepted) continue;
@@ -815,6 +824,7 @@ async function resolveNativePeerTube(
             uuid?: string;
             name?: string;
             duration?: number;
+            description?: string;
             category?: { id?: number };
             channel?: { displayName?: string; name?: string; host?: string };
             account?: { displayName?: string; name?: string; host?: string };
@@ -849,6 +859,7 @@ async function resolveNativePeerTube(
           const evalRes = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUploader,
+            description: item.description || '',
             durationSec: dur,
             extraBonus: peerCat === 1 ? 14 : 0,
           });
@@ -1052,6 +1063,8 @@ async function resolveNativeAudius(
             id?: string;
             title?: string;
             duration?: number;
+            genre?: string;
+            description?: string;
             is_streamable?: boolean;
             isrc?: string;
             user?: { name?: string; handle?: string; is_verified?: boolean };
@@ -1070,6 +1083,8 @@ async function resolveNativeAudius(
           const evalRes = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candUser,
+            genre: item.genre || '',
+            description: item.description || '',
             durationSec: dur,
             isrc: normalizeIsrc(item.isrc),
             verified: Boolean(item.user?.is_verified),
