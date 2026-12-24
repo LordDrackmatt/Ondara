@@ -43,6 +43,8 @@ export interface TrackMatchCandidate {
   albumTitle?: string;
   labelName?: string;
   tagList?: string;
+  genre?: string;
+  description?: string;
   durationSec: number;
   isrc?: string;
   mbid?: string;
@@ -83,28 +85,34 @@ const STOPWORDS = new Set([
 ]);
 
 export const LIVE_VERSION_RE =
-  /(?:^|[^a-z])live(?:$|[^a-z]|(?=\d{2,4}\b))|\b(en\s+vivo|en\s+directo|al\s+vivo|ao\s+vivo|in\s+concert|concert|concierto|unplugged|dvd|tiny\s+desk|soundcheck|gira|world\s+tour|live\s+tour|tour\s+(?:19|20)\d{2}|dead\s+to\s+the\s+world|bootleg|direto|directo|festival|wembley|madison\s+square\s+garden|ozzfest|rock\s+am\s+ring|rock\s+im\s+park|download\s+festival|reading\s+festival|leeds\s+festival|sonisphere|summer\s+sonic|fuji\s+rock|sziget|resurrection\s+fest|primavera\s+sound|wacken|woodstock|glastonbury|pinkpop|lollapalooza|coachella|bizarre\s+festival|hellfest|graspop|rock\s+in\s+rio|rockpalast|monsters\s+of\s+rock|donington|hammersmith|brixton\s+academy|budokan|soundboard|bbc\s+session|peel\s+session|mtv\s+(?:unplugged|awards|vma|europe|music)|on\s+mtv|at\s+mtv|tv\s+performance|on\s+stage|performed\s+live|audience\s+recording|camrip)\b|\b(?:london|paris|berlin|munich|germany|tokyo|new\s+york|los\s+angeles|chicago|boston|detroit|sydney|madrid|barcelona|buenos\s+aires|mexico\s+city|sao\s+paulo|toronto|montreal|amsterdam|milan|rome|vienna|zurich|stockholm|oslo|copenhagen|prague|warsaw|dublin|glasgow|manchester)\s+(?:19|20)\d{2}\b/i;
+  /(?:^|[^a-z])live(?:$|[^a-z]|(?=\d{2,4}\b))|\b(livestream|en\s+vivo|en\s+directo|al\s+vivo|ao\s+vivo|show\s+en\s+vivo|show\s+ao\s+vivo|in\s+concert|concert|concierto|concierto\s+completo|full\s+concert|recital|actuaci[oó]n|presentaci[oó]n|unplugged|desenchufado|dvd|blu[\s-]?ray|tiny\s+desk|kexp|audiotree|paste\s+session|vevo\s+(?:live|lift|dscvr)|yahoo\s+live|aol\s+session|itunes\s+(?:festival|session)|apple\s+music\s+live|spotify\s+singles|sirius\s*xm|triple\s*j|like\s+a\s+version|radio\s+1|soundcheck|soundboard|gira|world\s+tour|live\s+tour|tour\s+(?:19|20)\d{2}|dead\s+to\s+the\s+world|warped\s+tour|family\s+values|bootleg|direto|directo|festival|fest|wembley|madison\s+square|ozzfest|rock\s+am\s+ring|rock\s+im\s+park|download\s+festival|reading\s+festival|leeds\s+festival|sonisphere|summer\s+sonic|fuji\s+rock|sziget|resurrection\s+fest|primavera\s+sound|azkena|leyendas\s+del\s+rock|mad\s+cool|bilbao\s+bbk|arenal\s+sound|benicassim|vi[nñ]a\s+del\s+mar|vive\s+latino|cosqu[ií]n\s+rock|rock\s+al\s+parque|wacken|woodstock|glastonbury|pinkpop|lollapalooza|coachella|bizarre\s+festival|roskilde|nova\s+rock|summer\s+breeze|bloodstock|metaldays|brutal\s+assault|motocultor|hellfest|graspop|knotfest|riot\s+fest|aftershock|sonic\s+temple|mayhem\s+festival|big\s+day\s+out|rock\s+en\s+seine|rock\s+in\s+rio|rockpalast|monsters\s+of\s+rock|gods\s+of\s+metal|dynamo|donington|hammersmith|brixton\s+academy|budokan|bbc\s+session|peel\s+session|mtv\s+(?:unplugged|awards|vma|europe|music|live)|on\s+mtv|at\s+mtv|snl|saturday\s+night\s+live|letterman|leno|conan|kimmel|fallon|jools\s+holland|howard\s+stern|top\s+of\s+the\s+pops|totp|tv\s+performance|tv\s+show|on\s+stage|performed\s+live|recorded\s+live|audience\s+recording|camrip|phone\s+recording)\b|\b(?:london|paris|berlin|munich|germany|tokyo|new\s+york|los\s+angeles|chicago|boston|detroit|sydney|madrid|barcelona|buenos\s+aires|mexico\s+city|sao\s+paulo|toronto|montreal|amsterdam|milan|rome|vienna|zurich|stockholm|oslo|copenhagen|prague|warsaw|dublin|glasgow|manchester|santa\s+monica|seattle|philadelphia|miami|dallas|houston|atlanta|denver|phoenix|portland|san\s+francisco|las\s+vegas|rio|lisbon|brussels|cologne|hamburg|stuttgart|frankfurt|rotterdam|antwerp|birmingham|leeds|reading|belfast)\s+(?:19|20)\d{2}\b|\b(?:19|20)\d{2}[-/](?:0[1-9]|1[0-2])[-/](?:0[1-9]|[12]\d|3[01])\b/i;
 
 export const EXPLICIT_LIVE_REQUEST_RE =
   /(\(|\[|[-–—]\s*)(?:live(?:\s|\d|$|\)|\])|en\s+vivo|en\s+directo|al\s+vivo|ao\s+vivo|in\s+concert|concierto|unplugged|dvd|tiny\s+desk|live\s+at|live\s+in|live\s+from)\b|\b(en\s+vivo|en\s+directo|in\s+concert|live\s+at|live\s+in|live\s+from|unplugged|tiny\s+desk)\b/i;
 
 export const REMIX_VERSION_RE =
-  /\b(remix|rmx|mashup|mushup|re-?stylized|bootleg|flip|rework|re-?edit|fan\s+edit|club\s+edit|extended\s+mix|dub\s+mix|vip\s+mix|remake|tecnomelody|techno|hardstyle|speed\s*garage|breakbeat|house\s+tribal|rumbaton|orchestral|improvisation|slowed|reverb|sped\s*up|nightcore|8d|chipmunk|megamix|non\s*stop|mixtape|dj\s+set)\b|\b(?<!radio\s)(?<!single\s)(?<!album\s)(?<!clean\s)(?<!explicit\s)(?<!video\s)edit\b/i;
+  /\b(remix|rmx|mashup|mash[\s-]?up|mushup|re-?stylized|bootleg|flip|refix|rework|re-?edit|fan\s+edit|club\s+edit|extended\s+(?:mix|edit|version)|club\s+(?:mix|version)|dance\s+(?:mix|version)|dub\s+(?:mix|version)|house\s+(?:mix|version)|radio\s+mix|trap\s+(?:mix|remix)|vip\s+mix|dubplate|remake|reimagined|re-?imagined|revisited|rendition|interpretation|interpretaci[oó]n|alternate\s+(?:version|mix)|alt\s+(?:version|mix)|alternative\s+version|special\s+version|short\s+version|slowed|reverb|sped\s*up|speed\s*up|daycore|nightcore|vaporwave|8d|chipmunk|lofi|lo[\s-]?fi|synthwave|megamix|non\s*stop|mixtape|dj\s+set|medley|popurr[ií]|bossa\s+nova|reggae\s+version|jazz\s+version|punk\s+version|metal\s+version|rock\s+version|pop\s+version|club\s+mix|tecnomelody|techno|hardstyle|speed\s*garage|breakbeat|house\s+tribal|rumbaton|dubstep|phonk|improvisation|re-?recorded|re-?recording|rerecorded|rerecording)\b|\b(?<!radio\s)(?<!single\s)(?<!album\s)(?<!clean\s)(?<!explicit\s)(?<!video\s)(?<!original\s)edit\b|\b(?<!album\s)(?<!original\s)(?<!single\s)(?<!explicit\s)(?<!clean\s)(?<!lp\s)(?<!studio\s)(?<!main\s)(?<!audio\s)(?<!full\s)(?<!remastered\s)(?<!spanish\s)(?<!english\s)(?:version|versi[oó]n|vers[aã]o)\b/i;
 
 export const ACOUSTIC_VERSION_RE =
-  /\b(acoustic|ac[uú]stico|ac[uú]stica|piano\s+version|stripped|unplugged)\b/i;
+  /\b(acoustic|ac[uú]stico|ac[uú]stica|desenchufado|piano\s+version|stripped|unplugged|acoustic\s+session)\b/i;
 
 export const DEMO_VERSION_RE =
-  /\b(demo|rehearsal|ensayo|snippet|snip|preview|teaser|rough\s+mix|work\s+in\s+progress)\b/i;
+  /\b(demo|demos|rehearsal|ensayo|snippet|snip|preview|teaser|rough\s+mix|early\s+mix|beta\s+mix|work\s+in\s+progress|outtake|studio\s+outtake)\b/i;
 
 export const REMASTER_VERSION_RE =
-  /\b(remaster(?:ed|izado|izada)?|anniversary(?:\s+edition)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|(?:19|20)\d{2}\s+mix|re-?recorded)\b/i;
+  /\b(remaster(?:ed|izado|izada)?|anniversary(?:\s+edition)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|(?:19|20)\d{2}\s+mix)\b/i;
 
 export const COVER_OR_INST_RE =
-  /\b(karaoke|instrumental|instrumentals|instrumentalstv|backing\s+track|minus\s+one|sin\s+voz|acapella|a\s+cappella|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|synth\s+cover|cover\s+by|\bcover\b|tribute|parody|8[\s-]?bit|chiptune|midi|stems?|play\s*along|gachi)\b/i;
+  /\b(karaoke|instrumental|instrumentals|instrumentalstv|backing\s+track|jam\s+track|minus\s+one|sin\s+voz|sin\s+vocales|no\s+vocals|no\s+drums|no\s+guitar|no\s+bass|drumless|guitarless|vocals\s+only|drums\s+only|guitar\s+only|bass\s+only|isolated|acapella|a\s+cappella|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|synth\s+cover|metal\s+cover|rock\s+cover|pop\s+cover|female\s+cover|male\s+cover|cover\s+by|cover\s+of|covered\s+by|\bcovers?\b|tribute|tributo|parody|parodia|in\s+the\s+style\s+of|made\s+famous\s+by|soundalike|sound[\s-]?alike|originally\s+by|8[\s-]?bit|16[\s-]?bit|chiptune|midi|stems?|play\s*along|playalong|gachi|music\s+box|lullaby|string\s+quartet|orchestral|orchestra|orquesta|symphonic|sinf[oó]nico|choir|coro|type\s+beat|ringtone|tono\s+de\s+llamada)\b/i;
+
+export const DESCRIPTION_NON_STUDIO_RE =
+  /\b(recorded\s+live|performed\s+live|live\s+at|live\s+in|live\s+from|live\s+on\s+(?:mtv|tv|stage|radio|bbc|snl|kexp)|dead\s+to\s+the\s+world\s+tour|world\s+tour|en\s+directo\s+(?:desde|en)|en\s+vivo\s+(?:desde|en)|full\s+concert|concierto\s+completo|live\s+performance|instrumental\s+version|karaoke\s+version|guitar\s+cover|drum\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|my\s+cover\s+of|cover\s+of|tribute\s+to|acoustic\s+version|unplugged\s+version|official\s+remix|remix\s+of|remix\s+by|backing\s+track|drumless\s+track)\b/i;
+
+export const GENRE_BLOCKED_RE =
+  /^(?:karaoke|instrumental|covers?|tribute|parody|remix|live|acoustic|podcast|podcasts|spoken|audiobook|news)$/i;
 
 export const ALT_VERSION_RE =
-  /(?:^|[^a-z])live(?:$|[^a-z]|(?=\d{2,4}\b))|\b(remix|rmx|mashup|mushup|re-?stylized|bootleg|flip|rework|re-?edit|remake|tecnomelody|techno|hardstyle|speed\s*garage|breakbeat|house\s+tribal|rumbaton|orchestral|improvisation|play\s*along|gachi|slowed|reverb|sped\s*up|nightcore|8d|bass\s*boosted|earrape|chipmunk|8[\s-]?bit|chiptune|midi|karaoke|instrumental|instrumentals|inst|minus\s+one|sin\s+voz|backing\s+track|acapella|a\s+cappella|cover|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|tribute|parody|acoustic|ac[uú]stico|piano\s+version|en\s+vivo|en\s+directo|concert|demo|rehearsal|ensayo|snippet|snip|preview|teaser|intro|outro|dj\s+set|interpretation|48k|64k|full\s+album|album\s+completo|disco\s+completo|megamix|non\s*stop|mixtape)\b/i;
+  /(?:^|[^a-z])live(?:$|[^a-z]|(?=\d{2,4}\b))|\b(livestream|remix|rmx|mashup|mash[\s-]?up|mushup|re-?stylized|bootleg|flip|refix|rework|re-?edit|remake|reimagined|revisited|rendition|tecnomelody|techno|hardstyle|speed\s*garage|breakbeat|house\s+tribal|rumbaton|orchestral|orchestra|symphonic|improvisation|play\s*along|playalong|gachi|slowed|reverb|sped\s*up|speed\s*up|daycore|nightcore|vaporwave|8d|bass\s*boosted|earrape|chipmunk|lofi|lo[\s-]?fi|8[\s-]?bit|16[\s-]?bit|chiptune|midi|karaoke|instrumental|instrumentals|inst|minus\s+one|sin\s+voz|sin\s+vocales|no\s+vocals|drumless|backing\s+track|jam\s+track|acapella|a\s+cappella|covers?|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|tribute|tributo|parody|parodia|acoustic|ac[uú]stico|ac[uú]stica|desenchufado|unplugged|stripped|piano\s+version|en\s+vivo|en\s+directo|directo|concert|concierto|demo|demos|rehearsal|ensayo|outtake|snippet|snip|preview|teaser|intro|outro|dj\s+set|interpretation|48k|64k|full\s+album|album\s+completo|disco\s+completo|megamix|non\s*stop|mixtape|medley|re-?recorded|re-?recording)\b/i;
 
 export const SPOKEN_OR_NON_MUSIC_RE =
   /\b(podcast|podcasts|episode|episodio|ep\s*\.?\s*\d{2,}|talk\s+show|radio\s+show|interview|entrevista|charla|debate|commentary|comentario|reaction|reacci[oó]n|reacts\s+to|first\s+listen|review|rese[nñ]a|unboxing|documentary|documental|audiobook|audiolibro|dramatic\s+reading|lecture|conferencia|sermon|discurso|speech|keynote|press\s+conference|rueda\s+de\s+prensa|official\s+address|minister\s+of\s+state|mon[oó]logo|stand\s*up|noticia|noticias|breaking\s+news|news\s+update|daily\s+news|tutorial|lesson|lecci[oó]n|how\s+to\s+play|guitar\s+tab|drum\s+tab|bass\s+tab|guitar\s+demo|amp\s+demo|tone\s+test|gear\s+demo|playthrough|gameplay|walkthrough|full\s+album|album\s+completo|disco\s+completo|phone\s+recording|audience\s+recording|camrip|earrape|ear\s+rape|bass\s*boost(?:ed)?|bass\s*busted|bassboosted|chipmunk|shitpost|meme\s+version|but\s+it\s*s)\b/i;
@@ -142,15 +150,15 @@ export function stripVersionTags(title: string): string {
   if (!title) return '';
   return title
     .replace(
-      /\((?:remaster(?:ed|izado|izada)?|bonus\s+track|album\s+version|radio\s+edit|single\s+version|explicit|clean|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|edici[oó]n[^)]*|versi[oó]n[^)]*|version|bso|soundtrack|original\s+mix|anniversary[^)]*|mono|stereo|(?:19|20)\d{2}|feat\.?[^)]*|ft\.?[^)]*|featuring[^)]*|with\s+[^)]*|official\s+(?:audio|video|music\s+video|lyric\s+video)|audio\s+oficial|video\s+oficial|hq|hd|lyrics?|letra)[^)]*\)/gi,
+      /\((?:remaster(?:ed|izado|izada)?|bonus\s+track|album\s+version|original\s+(?:mix|version)|radio\s+edit|single\s+(?:version|edit)|explicit(?:\s+version)?|clean(?:\s+version)?|lp\s+version|studio\s+version|main\s+version|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|edici[oó]n[^)]*|anniversary[^)]*|mono|stereo|(?:19|20)\d{2}|feat\.?[^)]*|ft\.?[^)]*|featuring[^)]*|with\s+[^)]*|official(?:\s+(?:audio|video|music\s+video|lyric\s+video|hd|hq|clip))?|music\s+video|video\s+oficial|audio\s+oficial|videoclip|video|clip|audio|full\s+song|hq|hd|4k|lyrics?|letra|subtitulado|sub\s+espa[nñ]ol)\)/gi,
       ' '
     )
     .replace(
-      /\[(?:remaster(?:ed|izado|izada)?|bonus\s+track|album\s+version|explicit|clean|deluxe|bso|soundtrack|(?:19|20)\d{2}|feat\.?[^\]]*|ft\.?[^\]]*|official\s+(?:audio|video|music\s+video)|audio\s+oficial|video\s+oficial|hq|hd|lyrics?|letra)[^\]]*\]/gi,
+      /\[(?:remaster(?:ed|izado|izada)?|bonus\s+track|album\s+version|original\s+(?:mix|version)|radio\s+edit|single\s+(?:version|edit)|explicit(?:\s+version)?|clean(?:\s+version)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|(?:19|20)\d{2}|feat\.?[^\]]*|ft\.?[^\]]*|official(?:\s+(?:audio|video|music\s+video|lyric\s+video|hd|hq|clip))?|music\s+video|video\s+oficial|audio\s+oficial|videoclip|video|clip|audio|hq|hd|4k|lyrics?|letra)\]/gi,
       ' '
     )
     .replace(
-      /\s+[-–—]\s+(?:remaster(?:ed|izado|izada)?|single\s+version|album\s+version|radio\s+edit|bso.*|soundtrack.*|versi[oó]n.*|edici[oó]n.*|mono|stereo|official\s+(?:audio|video).*|audio\s+oficial.*|lyrics?.*).*$/i,
+      /\s+[-–—]\s+(?:remaster(?:ed|izado|izada)?|single\s+(?:version|edit)|album\s+version|original\s+(?:mix|version)|radio\s+edit|mono|stereo|official\s+(?:audio|video).*|audio\s+oficial.*|video\s+oficial.*|lyrics?.*).*$/i,
       ''
     )
     .replace(/\s+\b(?:feat\.?|ft\.?|featuring)\s+.*$/i, '')
@@ -160,8 +168,8 @@ export function stripVersionTags(title: string): string {
 
 export function detectVersionFlags(title: string, extraMeta = ''): VersionFlags {
   const full = `${title} ${extraMeta}`;
-  const isCover = COVER_OR_INST_RE.test(title) && /\b(cover|tribute|parody|karaoke)\b/i.test(title);
-  const isInstrumental = /\b(instrumental|instrumentals|instrumentalstv|backing\s+track|minus\s+one|sin\s+voz|karaoke|midi|stems?)\b/i.test(title);
+  const isCover = COVER_OR_INST_RE.test(title) && /\b(covers?|tribute|tributo|parody|parodia|karaoke|in\s+the\s+style\s+of|made\s+famous\s+by|soundalike|originally\s+by)\b/i.test(title);
+  const isInstrumental = /\b(instrumental|instrumentals|instrumentalstv|backing\s+track|jam\s+track|minus\s+one|sin\s+voz|sin\s+vocales|no\s+vocals|no\s+drums|no\s+guitar|no\s+bass|drumless|guitarless|vocals\s+only|isolated|acapella|a\s+cappella|karaoke|midi|stems?|8[\s-]?bit|16[\s-]?bit|chiptune|orchestral|symphonic|music\s+box|lullaby|type\s+beat|play\s*along|playalong)\b/i.test(title);
   const isLive = LIVE_VERSION_RE.test(full);
   const isRemix = REMIX_VERSION_RE.test(title);
   const isAcoustic = ACOUSTIC_VERSION_RE.test(title);
@@ -321,13 +329,33 @@ export function buildExpandedSearchQueries(
   };
 }
 
-export function isCandidateCoverOrInstClean(candTitle: string, cleanedRequested: string): boolean {
+function stripRequestedParts(text: string, cleanedRequested: string, artistVariants: string[] = []): string {
+  let out = normalizeTrackText(text);
   const reqNorm = normalizeTrackText(cleanedRequested);
-  let remainder = normalizeTrackText(candTitle);
-  if (reqNorm && remainder.includes(reqNorm)) {
-    remainder = remainder.replace(reqNorm, ' ');
+  if (reqNorm && out.includes(reqNorm)) {
+    out = out.replace(new RegExp(reqNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), ' ');
   }
-  return COVER_OR_INST_RE.test(remainder);
+  for (const av of artistVariants) {
+    if (av && av.length >= 2 && hasWholePhrase(out, av)) {
+      out = out.replace(new RegExp(`(?:^|\\s)${av.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\s)`, 'g'), ' ');
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+export function isCandidateCoverOrInstClean(
+  candTitle: string,
+  cleanedRequested: string,
+  extraMeta = '',
+  artistVariants: string[] = []
+): boolean {
+  const remainder = stripRequestedParts(candTitle, cleanedRequested, artistVariants);
+  if (COVER_OR_INST_RE.test(remainder)) return true;
+  if (extraMeta) {
+    const metaRem = stripRequestedParts(extraMeta, cleanedRequested, artistVariants);
+    if (COVER_OR_INST_RE.test(metaRem)) return true;
+  }
+  return false;
 }
 
 export function isCandidateSpokenOrNonMusicClean(
@@ -335,11 +363,7 @@ export function isCandidateSpokenOrNonMusicClean(
   cleanedRequested: string,
   extraMeta = ''
 ): boolean {
-  const reqNorm = normalizeTrackText(cleanedRequested);
-  let remainder = normalizeTrackText(candTitle);
-  if (reqNorm && remainder.includes(reqNorm)) {
-    remainder = remainder.replace(reqNorm, ' ');
-  }
+  const remainder = stripRequestedParts(candTitle, cleanedRequested);
   if (SPOKEN_OR_NON_MUSIC_RE.test(remainder)) return true;
   if (extraMeta && UPLOADER_BLOCKED_RE.test(normalizeTrackText(extraMeta))) return true;
   return false;
@@ -348,16 +372,148 @@ export function isCandidateSpokenOrNonMusicClean(
 export function isCandidateLiveClean(
   candTitle: string,
   cleanedRequested: string,
-  extraMeta = ''
+  extraMeta = '',
+  artistVariants: string[] = []
 ): boolean {
-  const reqNorm = normalizeTrackText(cleanedRequested);
-  let remainder = normalizeTrackText(candTitle);
-  if (reqNorm && remainder.includes(reqNorm)) {
-    remainder = remainder.replace(reqNorm, ' ');
-  }
+  const remainder = stripRequestedParts(candTitle, cleanedRequested, artistVariants);
   if (LIVE_VERSION_RE.test(remainder)) return true;
-  if (extraMeta && LIVE_VERSION_RE.test(normalizeTrackText(extraMeta))) return true;
+  if (extraMeta) {
+    const metaRem = stripRequestedParts(extraMeta, cleanedRequested, artistVariants);
+    if (LIVE_VERSION_RE.test(metaRem)) return true;
+  }
   return false;
+}
+
+/**
+ * Single strict check returning the rejection reason if a candidate contains ANY
+ * live, cover, tribute, karaoke, instrumental, remix, edit, acoustic, or demo version
+ * that was NOT explicitly requested in the track title.
+ */
+export function getUnwantedVersionReason(
+  candTitle: string,
+  cleanedRequestedTitle: string,
+  rawRequestedTitle: string,
+  opts?: {
+    uploader?: string;
+    albumTitle?: string;
+    labelName?: string;
+    tagList?: string;
+    genre?: string;
+    description?: string;
+    allowLive?: boolean;
+    artist?: string;
+    alternateArtists?: string[];
+  }
+): string | null {
+  const artistVariants = opts?.artist ? getNormalizedArtistVariants(opts.artist, opts.alternateArtists) : [];
+  const reqFlags = detectVersionFlags(rawRequestedTitle);
+  const allowLive = Boolean(opts?.allowLive || EXPLICIT_LIVE_REQUEST_RE.test(rawRequestedTitle));
+  const allowCover = /\b(cover\s+by|cover\s+of|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|tribute|tributo|parody|parodia|karaoke)\b|(\(|\[|[-–—]\s*)cover\b/i.test(rawRequestedTitle);
+  const allowInst = reqFlags.isInstrumental;
+  const allowRemix = reqFlags.isRemix;
+  const allowAcoustic = reqFlags.isAcoustic;
+  const allowDemo = reqFlags.isDemo;
+
+  const titleRem = stripRequestedParts(candTitle, cleanedRequestedTitle, artistVariants);
+  const metaJoined = `${opts?.uploader || ''} ${opts?.albumTitle || ''} ${opts?.labelName || ''} ${opts?.tagList || ''}`.trim();
+  const metaRem = metaJoined ? stripRequestedParts(metaJoined, cleanedRequestedTitle, artistVariants) : '';
+  const genreNorm = normalizeTrackText(opts?.genre || '');
+  const descNorm = opts?.description
+    ? normalizeTrackText(opts.description.replace(/<[^>]+>/g, ' ').slice(0, 1200))
+    : '';
+
+  // 1. Live (directos de ningún tipo)
+  if (!allowLive) {
+    if (LIVE_VERSION_RE.test(titleRem)) return 'live_version';
+    if (metaRem && LIVE_VERSION_RE.test(metaRem)) return 'live_version';
+    if (genreNorm && /\blive\b/.test(genreNorm)) return 'live_version';
+    if (descNorm && /\b(recorded\s+live|performed\s+live|live\s+at|live\s+in|live\s+from|live\s+on\s+(?:mtv|tv|stage|radio|bbc|snl|kexp)|dead\s+to\s+the\s+world\s+tour|world\s+tour|en\s+directo\s+(?:desde|en)|en\s+vivo\s+(?:desde|en)|full\s+concert|concierto\s+completo|live\s+performance)\b/i.test(descNorm)) {
+      return 'live_version';
+    }
+  }
+
+  // 2. Spoken / podcast / reaction / full album
+  if (isCandidateSpokenOrNonMusicClean(candTitle, cleanedRequestedTitle, metaJoined)) {
+    return 'spoken_or_non_music';
+  }
+  if (genreNorm && /^(?:podcast|podcasts|spoken|audiobook|news)$/i.test(genreNorm)) {
+    return 'spoken_or_non_music';
+  }
+
+  // 3. Cover / tribute / karaoke / parody
+  if (!allowCover) {
+    const coverCheckRe = /\b(karaoke|drum\s+cover|guitar\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|synth\s+cover|metal\s+cover|rock\s+cover|pop\s+cover|female\s+cover|male\s+cover|cover\s+by|cover\s+of|covered\s+by|\bcovers?\b|tribute|tributo|parody|parodia|in\s+the\s+style\s+of|made\s+famous\s+by|soundalike|sound[\s-]?alike|originally\s+by)\b/i;
+    if (coverCheckRe.test(titleRem) || (metaRem && coverCheckRe.test(metaRem))) return 'cover_or_tribute';
+    if (genreNorm && /\b(karaoke|covers?|tribute|parody)\b/.test(genreNorm)) return 'cover_or_tribute';
+    if (descNorm && /\b(guitar\s+cover|drum\s+cover|bass\s+cover|vocal\s+cover|piano\s+cover|acoustic\s+cover|my\s+cover\s+of|cover\s+of|tribute\s+to|karaoke\s+version)\b/i.test(descNorm)) {
+      return 'cover_or_tribute';
+    }
+  }
+
+  // 4. Instrumental / backing track / acapella / stems / midi / 8-bit / orchestral
+  if (!allowInst) {
+    const instCheckRe = /\b(karaoke|instrumental|instrumentals|instrumentalstv|backing\s+track|jam\s+track|minus\s+one|sin\s+voz|sin\s+vocales|no\s+vocals|no\s+drums|no\s+guitar|no\s+bass|drumless|guitarless|vocals\s+only|drums\s+only|guitar\s+only|bass\s+only|isolated|acapella|a\s+cappella|8[\s-]?bit|16[\s-]?bit|chiptune|midi|stems?|play\s*along|playalong|gachi|music\s+box|lullaby|string\s+quartet|orchestral|orchestra|orquesta|symphonic|sinf[oó]nico|choir|coro|type\s+beat|ringtone|tono\s+de\s+llamada)\b/i;
+    if (instCheckRe.test(titleRem) || (metaRem && instCheckRe.test(metaRem))) return 'instrumental_version';
+    if (genreNorm && /\b(instrumental|karaoke)\b/.test(genreNorm)) return 'instrumental_version';
+    if (descNorm && /\b(instrumental\s+version|backing\s+track|drumless\s+track)\b/i.test(descNorm)) {
+      return 'instrumental_version';
+    }
+  }
+
+  // 5. Acoustic / unplugged / stripped / piano version
+  if (!allowAcoustic) {
+    if (ACOUSTIC_VERSION_RE.test(titleRem)) return 'acoustic_version';
+    if (opts?.albumTitle && ACOUSTIC_VERSION_RE.test(stripRequestedParts(opts.albumTitle, cleanedRequestedTitle, artistVariants))) {
+      return 'acoustic_version';
+    }
+    if (opts?.tagList && ACOUSTIC_VERSION_RE.test(normalizeTrackText(opts.tagList))) return 'acoustic_version';
+    if (genreNorm && /\bacoustic\b/.test(genreNorm)) return 'acoustic_version';
+    if (descNorm && /\b(acoustic\s+version|unplugged\s+version)\b/i.test(descNorm)) return 'acoustic_version';
+  }
+
+  // 6. Demo / rehearsal / rough mix / outtake
+  if (!allowDemo) {
+    if (DEMO_VERSION_RE.test(titleRem)) return 'demo_version';
+    if (opts?.albumTitle && DEMO_VERSION_RE.test(stripRequestedParts(opts.albumTitle, cleanedRequestedTitle, artistVariants))) {
+      return 'demo_version';
+    }
+    if (opts?.tagList && /\b(demo|rehearsal|rough\s+mix|outtake)\b/i.test(normalizeTrackText(opts.tagList))) {
+      return 'demo_version';
+    }
+  }
+
+  // 7. Remix / edit / mashup / slowed / sped up / nightcore / alternate version / dance mix
+  if (!allowRemix) {
+    // Also test raw title remainder (before stripping artist) with original wording so negative lookbehinds for "radio edit" / "album version" work
+    const rawRemNoReq = candTitle
+      .replace(/\s*\((?:remaster(?:ed|izado|izada)?|album\s+version|original\s+(?:mix|version)|radio\s+edit|single\s+(?:version|edit)|explicit(?:\s+version)?|clean(?:\s+version)?|lp\s+version|studio\s+version|main\s+version|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|anniversary[^)]*|mono|stereo|(?:19|20)\d{2}|official[^)]*|video|music\s+video|clip|audio|hq|hd|lyrics?|letra)\)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const rawNormWithoutReq = stripRequestedParts(rawRemNoReq, cleanedRequestedTitle, artistVariants);
+    if (REMIX_VERSION_RE.test(rawNormWithoutReq)) return 'remix_or_alt_version';
+    if (opts?.albumTitle) {
+      const albNorm = stripRequestedParts(opts.albumTitle, cleanedRequestedTitle, artistVariants);
+      if (/\b(remix|rmx|remixes|mashup|bootleg|mixtape|club\s+mix|dance\s+mix|reimagined|re-?recorded)\b/i.test(albNorm)) {
+        return 'remix_or_alt_version';
+      }
+    }
+    if (opts?.tagList && /\b(remix|rmx|flip|mashup|bootleg|rework|slowed|sped\s*up|nightcore|8d|vaporwave)\b/i.test(normalizeTrackText(opts.tagList))) {
+      return 'remix_or_alt_version';
+    }
+    if (genreNorm && /\bremix\b/.test(genreNorm)) return 'remix_or_alt_version';
+    if (descNorm && /\b(official\s+remix|remix\s+of|remix\s+by)\b/i.test(descNorm)) return 'remix_or_alt_version';
+  }
+
+  return null;
+}
+
+export function isCandidateUnwantedVersion(
+  candTitle: string,
+  cleanedRequestedTitle: string,
+  rawRequestedTitle: string,
+  opts?: Parameters<typeof getUnwantedVersionReason>[3]
+): boolean {
+  return Boolean(getUnwantedVersionReason(candTitle, cleanedRequestedTitle, rawRequestedTitle, opts));
 }
 
 export function isDurationWithinBounds(dur: number, targetDur: number): boolean {
@@ -411,22 +567,21 @@ export function scoreTrackCandidate(
   const requestedIsAlt =
     reqVersion.isRemix || reqVersion.isAcoustic || reqVersion.isInstrumental || reqVersion.isCover || reqVersion.isDemo;
 
-  // Reject live recordings / live albums unless explicitly requested
-  if (
-    !requestedIsLive &&
-    isCandidateLiveClean(cand.title, cleanedReqTitle, `${cand.albumTitle || ''} ${cand.tagList || ''}`)
-  ) {
-    return reject('live_version');
-  }
-  // Reject spoken word, podcasts, reactions, tabs, unboxings, full albums
-  if (
-    isCandidateSpokenOrNonMusicClean(
-      cand.title,
-      cleanedReqTitle,
-      `${cand.uploader || ''} ${cand.albumTitle || ''} ${cand.labelName || ''}`
-    )
-  ) {
-    return reject('spoken_or_non_music');
+  // Strictly hard-reject ANY live, cover, tribute, karaoke, instrumental, remix, edit,
+  // acoustic, demo, or spoken/non-music upload unless explicitly requested in req.title
+  const unwantedReason = getUnwantedVersionReason(cand.title, cleanedReqTitle, req.title, {
+    uploader: cand.uploader,
+    albumTitle: cand.albumTitle,
+    labelName: cand.labelName,
+    tagList: cand.tagList,
+    genre: cand.genre,
+    description: cand.description,
+    allowLive: req.allowLive,
+    artist: req.artist,
+    alternateArtists: req.alternateArtists,
+  });
+  if (unwantedReason) {
+    return reject(unwantedReason);
   }
 
   // Identifier matching (Step 6): ISRC & MBID
@@ -495,7 +650,17 @@ export function scoreTrackCandidate(
   const reqWords = reqTitleNorm ? reqTitleNorm.split(' ').filter(Boolean) : [];
   const extraTitleWords = Math.max(0, candWords.length - reqWords.length);
 
-  // Reject short titles (<= 2 words, 1 significant token) buried inside a completely different long song title
+  // Reject short titles (1 word) with ANY unrelated extra word (e.g. "Empty container" or "Empty your mind" MUST NOT match "Empty")
+  const candWordsForOneWord = candWords.filter((w) => w !== 'by' && w !== 'de' && w !== 'from' && w !== 'full' && w !== 'song' && w !== 'audio' && w !== 'official' && w !== 'music' && w !== 'video' && w !== 'hd' && w !== 'hq' && w !== 'lyrics' && w !== 'letra');
+  if (
+    !isIsrcMatch &&
+    !isMbidMatch &&
+    reqWords.length === 1 &&
+    candWordsForOneWord.length > 1 &&
+    candTitleWithoutArtist !== reqTitleNorm
+  ) {
+    return reject('title_mismatch_extra_words');
+  }
   if (
     !isIsrcMatch &&
     !isMbidMatch &&
@@ -517,11 +682,11 @@ export function scoreTrackCandidate(
     return reject('title_too_noisy');
   }
 
-  // Treat as exact title ONLY when there aren't many unrelated extra words wrapped around it
+  // Treat as exact title ONLY when there aren't unrelated extra words wrapped around it
   const isExactTitle = Boolean(
     isExactTitleRaw &&
       (candTitleWithoutArtist === reqTitleNorm ||
-        extraTitleWords <= 2)
+        (reqWords.length === 1 ? extraTitleWords === 0 : extraTitleWords <= 2))
   );
 
   let titleScore = titleRatio * 55;
@@ -609,22 +774,11 @@ export function scoreTrackCandidate(
   }
   if (cand.verified) artistScore += 10;
 
-  // --- Version & non-original penalties ---
-  const candIsCoverOrInst = !requestedIsAlt && isCandidateCoverOrInstClean(cand.title, cleanedReqTitle);
-  const candIsLive = !requestedIsLive && isCandidateLiveClean(cand.title, cleanedReqTitle);
-  const tagAlt =
-    !requestedIsAlt &&
-    candTitleWithoutArtist !== reqTitleNorm &&
-    Boolean(cand.tagList && /\b(flip|mashup|bootleg|remix|karaoke|instrumental|drum\s+cover|guitar\s+cover)\b/i.test(cand.tagList));
-  let candAltRemainder = normalizeTrackText(
-    candStrippedTitle === cand.title ? cand.title : `${parsed?.parsedTitle || cand.title}`
-  );
-  if (reqTitleNorm && candAltRemainder.includes(reqTitleNorm)) {
-    candAltRemainder = candAltRemainder.replace(reqTitleNorm, ' ').replace(/\s+/g, ' ').trim();
-  }
-  const candIsAlt =
-    tagAlt ||
-    (!requestedIsAlt && Boolean(candAltRemainder) && ALT_VERSION_RE.test(candAltRemainder));
+  // Unsolicited live/cover/inst/remix/acoustic/demo versions are ALREADY hard-rejected above.
+  // Keep flag calculation for explicit user requests (e.g. user searched "Song (Live)")
+  const candIsCoverOrInst = isCandidateCoverOrInstClean(cand.title, cleanedReqTitle, '', reqArtistVariants);
+  const candIsLive = isCandidateLiveClean(cand.title, cleanedReqTitle, '', reqArtistVariants);
+  const candIsAlt = !requestedIsAlt && (candIsCoverOrInst || candIsLive);
 
   let score = titleScore + artistScore + (cand.extraBonus || 0);
 
@@ -661,11 +815,8 @@ export function scoreTrackCandidate(
     else if (diff > 60) score -= 35;
   }
 
-  // Strong penalties for unsolicited alternate versions
-  if (candIsCoverOrInst) score -= 95;
-  else if (candIsLive) score -= 85;
-  else if (candIsAlt) score -= 50;
-  else score += 18;
+  // Only pure studio matches survive to here (or explicitly requested version matches)
+  score += 18;
 
   // Strict minimum acceptance threshold
   const minScore = opts?.minScore ?? (ownerTokenHits > 0 || isIsrcMatch || isMbidMatch ? 98 : 118);
