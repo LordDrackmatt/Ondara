@@ -111,13 +111,13 @@ export interface Track {
   fullDuration?: number;
   externalArtistId?: number;
   externalAlbumId?: number;
-  streamSource?: 'itunes' | 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter';
+  streamSource?: 'itunes' | 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter' | 'audiocom' | 'odysee';
   streamProtocol?: 'direct' | 'hls';
   isPreview?: boolean;
   matchedViaAudius?: boolean;
   resolvedStreamTitle?: string;
   resolvedIsRemix?: boolean;
-  resolvedSource?: 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter';
+  resolvedSource?: 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter' | 'audiocom' | 'odysee';
   resolvedBitrateKbps?: number;
   isrc?: string;
   mbid?: string;
