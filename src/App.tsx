@@ -178,11 +178,24 @@ function isAllowedPersistedSource(src?: Track['streamSource']): boolean {
     src === 'hearthis' ||
     src === 'dailymotion' ||
     src === 'peertube' ||
-    src === 'ccmixter'
+    src === 'ccmixter' ||
+    src === 'audiocom' ||
+    src === 'odysee'
   );
 }
 
 function loadPersistedState(): PersistedState {
+  const STREAM_RULES_VERSION = '8';
+  const STREAM_RULES_KEY = 'ondara_stream_rules_ver';
+  let forceClearStaleOnlineStreams = false;
+  try {
+    if (localStorage.getItem(STREAM_RULES_KEY) !== STREAM_RULES_VERSION) {
+      forceClearStaleOnlineStreams = true;
+      localStorage.setItem(STREAM_RULES_KEY, STREAM_RULES_VERSION);
+    }
+  } catch {
+    // ignore storage errors
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -215,7 +228,7 @@ function loadPersistedState(): PersistedState {
         recentSearches: Array.isArray(parsed.recentSearches) ? parsed.recentSearches : [],
         onlineTracks: Array.isArray(parsed.onlineTracks)
           ? parsed.onlineTracks.map((t: Track) => {
-              // Strip commercial 30s previews, expiring signed SoundCloud/Dailymotion URLs, unreachable proxy paths on standalone APK, and unrequested live titles
+              // Strip commercial 30s previews, expiring signed SoundCloud/Dailymotion URLs, unreachable proxy paths on standalone APK, unverified legacy entries, and unrequested live titles
               const isExpiringSigned =
                 Boolean(t.previewUrl) &&
                 /(media-streaming\.soundcloud\.cloud|sndcdn\.com|dmcdn\.net|cdndirector\.dailymotion\.com|Policy=|Signature=)/i.test(
@@ -234,10 +247,16 @@ function loadPersistedState(): PersistedState {
                   t.title,
                   { artist: t.artistName }
                 );
+              const isLegacyUnverified =
+                Boolean(t.previewUrl) &&
+                isAllowedPersistedSource(t.streamSource) &&
+                !t.resolvedStreamTitle;
               const isBadStoredStream =
+                forceClearStaleOnlineStreams ||
                 isExpiringSigned ||
                 isUnreachableProxy ||
                 isUnwantedVersion ||
+                isLegacyUnverified ||
                 !isAllowedPersistedSource(t.streamSource) ||
                 !t.previewUrl ||
                 t.isPreview ||
