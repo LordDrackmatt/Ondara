@@ -184,6 +184,7 @@ interface AudiusTrackItem {
   title?: string;
   duration?: number;
   genre?: string;
+  description?: string;
   play_count?: number;
   release_date?: string;
   isrc?: string;
@@ -291,7 +292,7 @@ export interface ResolvedFullStream {
   title: string;
   uploader: string;
   isRemix: boolean;
-  source: 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter';
+  source: 'audius' | 'archive' | 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter' | 'audiocom' | 'odysee';
   protocol?: 'direct' | 'hls';
   bitrateKbps?: number;
   mimeHint?: string;
@@ -308,11 +309,13 @@ export function isFullLengthSource(src?: Track['streamSource']): boolean {
     src === 'hearthis' ||
     src === 'dailymotion' ||
     src === 'peertube' ||
-    src === 'ccmixter'
+    src === 'ccmixter' ||
+    src === 'audiocom' ||
+    src === 'odysee'
   );
 }
 
-const STREAM_CACHE_STORAGE_KEY = 'ondara_stream_cache_v6';
+const STREAM_CACHE_STORAGE_KEY = 'ondara_stream_cache_v8';
 const STREAM_CACHE_MAX_ENTRIES = 600;
 const EXPIRING_STREAM_TTL_MS = 35 * 60_000;
 const PERMANENT_STREAM_TTL_MS = 7 * 24 * 3600_000;
@@ -325,7 +328,8 @@ interface CachedStreamEntry {
 function getStreamTtlMs(stream: ResolvedFullStream): number {
   const isSignedExpiring =
     (stream.source === 'soundcloud' && stream.protocol === 'hls') ||
-    (stream.source === 'dailymotion' && /dmcdn\.net|dailymotion\.com/i.test(stream.url));
+    (stream.source === 'dailymotion' && /dmcdn\.net|dailymotion\.com/i.test(stream.url)) ||
+    stream.source === 'audiocom';
   return isSignedExpiring ? EXPIRING_STREAM_TTL_MS : PERMANENT_STREAM_TTL_MS;
 }
 
@@ -496,13 +500,16 @@ function isCandidateLiveVersion(
 
 function scoreAudiusCandidate(
   cand: Track,
-  matchReq: TrackMatchRequest
+  matchReq: TrackMatchRequest,
+  extraMeta?: { genre?: string; description?: string }
 ): { score: number; confidence: TrackMatchEvaluation['confidence']; isIsrcMatch: boolean; isRemix: boolean } | null {
   if (!cand.previewUrl || cand.duration < 55) return null;
   const extraBonus = cand.plays >= 10000 ? 10 : cand.plays >= 1000 ? 5 : 0;
   const evaluation = scoreTrackCandidate(matchReq, {
     title: cand.title,
     uploader: cand.artistName,
+    genre: extraMeta?.genre ?? cand.genre,
+    description: extraMeta?.description,
     durationSec: cand.duration,
     isrc: cand.isrc,
     extraBonus,
@@ -532,6 +539,7 @@ interface ArchiveSearchDoc {
   identifier?: string;
   title?: string;
   creator?: string | string[];
+  collection?: string | string[];
   downloads?: number;
 }
 
@@ -548,8 +556,9 @@ async function searchArchiveCandidates(
   signal?: AbortSignal
 ): Promise<Array<{ score: number; stream: ResolvedFullStream }>> {
   const out: Array<{ score: number; stream: ResolvedFullStream }> = [];
-  const exclusions =
-    '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow)';
+  const exclusions = matchReq.allowLive
+    ? '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow OR radioprograms OR radioshowarchive OR radiostationarchives)'
+    : '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow OR radioprograms OR radioshowarchive OR radiostationarchives OR etree)';
   const primaryArtist = getPrimaryArtist(matchReq.artist);
   const cleanTitle = stripVersionTags(matchReq.title) || matchReq.title;
   const safeArtist = primaryArtist.replace(/["'()]/g, ' ').trim();
@@ -573,12 +582,15 @@ async function searchArchiveCandidates(
   for (const rawQ of queries) {
     if (signal?.aborted) return out;
     try {
-      const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(rawQ)}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=8&output=json`;
+      const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(rawQ)}&fl[]=identifier,title,creator,collection,downloads&sort[]=downloads+desc&rows=8&output=json`;
       const res = await fetch(url, { signal });
       if (!res.ok) continue;
       const json = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
       for (const doc of json.response?.docs ?? []) {
+        const colList = Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [];
+        const isLiveArchiveCol = colList.some((c) => /^(etree|radioprograms|radioshowarchive|radiostationarchives|radioshow|live_music_archive)$/i.test(String(c)));
         if (!doc.identifier || seenIds.has(doc.identifier)) continue;
+        if (!matchReq.allowLive && isLiveArchiveCol) continue;
         if (
           SPOKEN_OR_NON_MUSIC_RE.test(doc.title ?? '') ||
           (!askInst && /\b(instrumentalstv|karaoke|instrumental\s+album)\b/i.test(`${doc.identifier} ${doc.title ?? ''}`))
@@ -605,7 +617,13 @@ async function searchArchiveCandidates(
       );
       if (!mRes.ok) return null;
       const meta = (await mRes.json()) as {
-        metadata?: { title?: string; creator?: string | string[] };
+        metadata?: {
+          title?: string;
+          creator?: string | string[];
+          description?: string | string[];
+          subject?: string | string[];
+          collection?: string | string[];
+        };
         files?: ArchiveFileItem[];
       };
       return { doc, meta };
@@ -615,9 +633,24 @@ async function searchArchiveCandidates(
   for (const settled of metaResults) {
     if (settled.status !== 'fulfilled' || !settled.value) continue;
     const { doc, meta } = settled.value;
+    const metaCols = Array.isArray(meta.metadata?.collection)
+      ? meta.metadata!.collection
+      : meta.metadata?.collection
+      ? [meta.metadata.collection]
+      : [];
+    if (
+      !matchReq.allowLive &&
+      metaCols.some((c) => /^(etree|radioprograms|radioshowarchive|radiostationarchives|radioshow|live_music_archive)$/i.test(String(c)))
+    ) {
+      continue;
+    }
     const itemTitle = String(meta.metadata?.title ?? doc.title ?? '');
     const creatorRaw = meta.metadata?.creator ?? doc.creator ?? '';
     const itemCreator = Array.isArray(creatorRaw) ? creatorRaw.join(' ') : String(creatorRaw);
+    const descRaw = meta.metadata?.description ?? '';
+    const itemDesc = Array.isArray(descRaw) ? descRaw.join(' ') : String(descRaw);
+    const subjRaw = meta.metadata?.subject ?? '';
+    const itemSubj = Array.isArray(subjRaw) ? subjRaw.join(' ') : String(subjRaw);
 
     for (const file of meta.files ?? []) {
       if (!file.name) continue;
@@ -660,6 +693,8 @@ async function searchArchiveCandidates(
         title: fileTitle || itemTitle,
         uploader: itemCreator,
         albumTitle: itemTitle,
+        tagList: itemSubj,
+        description: itemDesc,
         durationSec: dur,
         extraBonus: formatBonus,
       });
@@ -781,6 +816,8 @@ async function resolveViaSoundCloudServer(
       s.source === 'soundcloud' ||
       s.source === 'peertube' ||
       s.source === 'ccmixter' ||
+      s.source === 'audiocom' ||
+      s.source === 'odysee' ||
       s.source === 'archive' ||
       s.source === 'audius'
         ? s.source
@@ -930,33 +967,42 @@ export async function findFullStreamMatch(
   try {
     const searchAudiusFast = async (): Promise<{ score: number; stream: ResolvedFullStream } | null> => {
       const q = expandedPrimary[0] || `${primaryArtist} ${cleanTitle}`.trim();
-      const candidates = await searchAudiusTracks(q, signal, 30);
+      const res = await fetch(
+        `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&limit=30&app_name=ondara`,
+        { signal }
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { data?: AudiusTrackItem[] };
       let bestA: { score: number; stream: ResolvedFullStream } | null = null;
-      for (const cand of candidates) {
-        if (cand.duration < 55) continue;
-        const res = scoreAudiusCandidate(cand, matchReq);
+      for (const rawItem of json.data ?? []) {
+        const cand = mapAudiusTrack(rawItem);
+        if (!cand || cand.duration < 55) continue;
+        const evalRes = scoreAudiusCandidate(cand, matchReq, {
+          genre: rawItem.genre || '',
+          description: rawItem.description || '',
+        });
         if (
-          res &&
+          evalRes &&
           (!bestA ||
-            (res.isIsrcMatch !== Boolean(bestA.stream.isrcMatch)
-              ? res.isIsrcMatch
-              : res.isRemix === bestA.stream.isRemix
-              ? res.score > bestA.score
-              : !res.isRemix))
+            (evalRes.isIsrcMatch !== Boolean(bestA.stream.isrcMatch)
+              ? evalRes.isIsrcMatch
+              : evalRes.isRemix === bestA.stream.isRemix
+              ? evalRes.score > bestA.score
+              : !evalRes.isRemix))
         ) {
           bestA = {
-            score: res.score,
+            score: evalRes.score,
             stream: {
               url: cand.previewUrl!,
               duration: cand.duration,
               title: cand.title,
               uploader: cand.artistName,
-              isRemix: res.isRemix,
+              isRemix: evalRes.isRemix,
               source: 'audius',
               protocol: 'direct',
               mimeHint: 'audio/mpeg',
-              confidence: res.confidence,
-              isrcMatch: res.isIsrcMatch,
+              confidence: evalRes.confidence,
+              isrcMatch: evalRes.isIsrcMatch,
             },
           };
         }

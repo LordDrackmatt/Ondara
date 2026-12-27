@@ -1288,9 +1288,13 @@ class SpotifyAudioEngine {
             el.addEventListener('playing', onPlaying, { once: true });
             bufferTimer = window.setTimeout(() => {
               if (!settled && this.hlsInstance === hls) {
-                settleOk();
+                if (el.readyState >= 2 || el.buffered.length > 0) {
+                  settleOk();
+                } else {
+                  settleErr(new Error('Timeout esperando buffer inicial HLS'));
+                }
               }
-            }, 6000);
+            }, 6500);
           })
           .catch((err) => {
             settleErr(err instanceof Error ? err : new Error(String(err)));
@@ -1374,7 +1378,9 @@ class SpotifyAudioEngine {
       track.streamSource === 'hearthis' ||
       track.streamSource === 'dailymotion' ||
       track.streamSource === 'peertube' ||
-      track.streamSource === 'ccmixter';
+      track.streamSource === 'ccmixter' ||
+      track.streamSource === 'audiocom' ||
+      track.streamSource === 'odysee';
 
     if (track.isOnline && isAllowedFullSource && track.previewUrl) {
       const rawBaseUrl = track.previewUrl.split('?')[0];
@@ -1398,6 +1404,7 @@ class SpotifyAudioEngine {
       const preferWebAudio =
         !isNativePlatform() &&
         !isDirectDmHls &&
+        track.streamSource !== 'audiocom' &&
         (this.eqEnabled || this.normalizeVolume) &&
         this.ctx?.state === 'running';
 
@@ -1449,8 +1456,9 @@ class SpotifyAudioEngine {
           return false;
         }
 
-        // 1b. PeerTube muxed MP4/HLS streams (open CORS, AAC audio inside MP4/HLS decodes reliably on hidden <video playsinline>)
-        const isPeerTubeMedia = track.streamSource === 'peertube';
+        // 1b. PeerTube & Odysee muxed MP4/HLS streams (open CORS, AAC audio inside MP4/HLS decodes reliably on hidden <video playsinline>)
+        const isPeerTubeMedia =
+          track.streamSource === 'peertube' || track.streamSource === 'odysee';
         if (isPeerTubeMedia) {
           try {
             const videoEl = this.ensureHlsVideoElement();
@@ -1509,6 +1517,35 @@ class SpotifyAudioEngine {
         }
 
         // 3. Reliable default path: plain HTMLAudioElement without crossOrigin/AudioContext (never silenced by CORS or suspended AudioContext)
+        // On native Android, SoundCloud fMP4 HLS lacks ACAO CORS headers, so go straight through CapacitorHttp + hidden <video playsinline>.
+        if (isNativePlatform() && isHls && track.streamSource === 'soundcloud' && Hls.isSupported()) {
+          try {
+            const videoEl = this.ensureHlsVideoElement();
+            this.activeMediaEl = videoEl;
+            this.usingStreamMode = true;
+            await this.attachHlsAndPlay(videoEl, url, startOffsetSec, {
+              nativeReferer: 'https://soundcloud.com/',
+            });
+            return true;
+          } catch {
+            this.destroyHls();
+            try {
+              const videoEl = this.ensureHlsVideoElement();
+              this.activeMediaEl = videoEl;
+              this.usingStreamMode = true;
+              await this.attachHlsAndPlay(videoEl, url, startOffsetSec, {
+                nativePlain: true,
+              });
+              return true;
+            } catch {
+              this.destroyHls();
+              this.usingStreamMode = false;
+              this.activeMediaEl = null;
+              return false;
+            }
+          }
+        }
+
         try {
           const plain = this.ensurePlainStreamElement();
           this.activeMediaEl = plain;
