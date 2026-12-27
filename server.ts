@@ -921,7 +921,7 @@ function registerApiRoutes(app: express.Express) {
       albumTitle: albumTitle || undefined,
     };
 
-    const cacheKey = `v2|${normalizeTrackText(artist)}|${normalizeTrackText(title)}|${Math.round(targetDuration / 10)}|${allowLive ? '1' : '0'}|${isrc}`;
+    const cacheKey = `v4|${normalizeTrackText(artist)}|${normalizeTrackText(title)}|${Math.round(targetDuration / 10)}|${allowLive ? '1' : '0'}|${isrc}`;
     if (!forceRefresh && !excludeSource) {
       const cachedEntry = serverAudioResolveCache.get(cacheKey);
       if (cachedEntry && Date.now() < cachedEntry.expiresAt) {
@@ -934,7 +934,9 @@ function registerApiRoutes(app: express.Express) {
 
     const storeAndRespond = (stream: ResolvedServerStream | null) => {
       if (stream) {
-        const isExpiring = stream.source === 'soundcloud' && stream.protocol === 'hls';
+        const isExpiring =
+          (stream.source === 'soundcloud' && stream.protocol === 'hls') ||
+          stream.source === 'audiocom';
         const ttl = isExpiring ? 35 * 60_000 : 6 * 3600_000;
         if (serverAudioResolveCache.size > 1500) {
           const oldestKey = serverAudioResolveCache.keys().next().value;
@@ -978,8 +980,8 @@ function registerApiRoutes(app: express.Express) {
     };
 
     try {
-      // Fast parallel scan across ALL 5 primary open catalogs (SoundCloud + Dailymotion + Hearthis + PeerTube + Audius)
-      const [scSettled, dmSettled, htSettled, ptSettled, auSettled] = await Promise.allSettled([
+      // Fast parallel scan across ALL 6 primary open catalogs (SoundCloud + Dailymotion + Hearthis + PeerTube + Audius + Audio.com)
+      const [scSettled, dmSettled, htSettled, ptSettled, auSettled, acSettled] = await Promise.allSettled([
         excludeSource === 'soundcloud'
           ? Promise.resolve(null)
           : resolveSoundCloudFullTrack(artist, title, targetDuration, allowLive, matchMeta),
@@ -995,6 +997,9 @@ function registerApiRoutes(app: express.Express) {
         excludeSource === 'audius'
           ? Promise.resolve(null)
           : resolveAudiusFullTrack(artist, title, targetDuration, allowLive, matchMeta),
+        excludeSource === 'audiocom'
+          ? Promise.resolve(null)
+          : resolveAudioComFullTrack(artist, title, targetDuration, allowLive, matchMeta),
       ]);
 
       const fastCandidates = [
@@ -1003,6 +1008,7 @@ function registerApiRoutes(app: express.Express) {
         htSettled.status === 'fulfilled' ? htSettled.value : null,
         ptSettled.status === 'fulfilled' ? ptSettled.value : null,
         auSettled.status === 'fulfilled' ? auSettled.value : null,
+        acSettled.status === 'fulfilled' ? acSettled.value : null,
       ].filter(isAllowedCand);
 
       const strongFast = fastCandidates
@@ -1013,8 +1019,11 @@ function registerApiRoutes(app: express.Express) {
         return;
       }
 
-      // Secondary fallback catalogs: Archive.org (MP3/M4A/OGG/Opus/FLAC) + ccMixter (direct MP3)
-      const [archSettled, cmSettled] = await Promise.allSettled([
+      // Secondary fallback catalogs: Odysee/LBRY (MP4/audio) + Archive.org (MP3/M4A/OGG/Opus/FLAC) + ccMixter (direct MP3)
+      const [odySettled, archSettled, cmSettled] = await Promise.allSettled([
+        excludeSource === 'odysee'
+          ? Promise.resolve(null)
+          : resolveOdyseeFullTrack(artist, title, targetDuration, allowLive, matchMeta),
         excludeSource === 'archive'
           ? Promise.resolve(null)
           : resolveArchiveFullTrack(artist, title, targetDuration, allowLive, matchMeta),
@@ -1025,6 +1034,7 @@ function registerApiRoutes(app: express.Express) {
 
       const candidates = [
         ...fastCandidates,
+        odySettled.status === 'fulfilled' ? odySettled.value : null,
         archSettled.status === 'fulfilled' ? archSettled.value : null,
         cmSettled.status === 'fulfilled' ? cmSettled.value : null,
       ].filter(isAllowedCand);
@@ -1361,7 +1371,12 @@ function validateAllowedAudioStreamUrl(rawUrl: string): string | null {
       h.endsWith('.dailymotion.com') ||
       h.endsWith('.dmcdn.net') ||
       h === 'ccmixter.org' ||
-      h.endsWith('.ccmixter.org');
+      h.endsWith('.ccmixter.org') ||
+      h === 's3.ustatik.com' ||
+      h.endsWith('.ustatik.com') ||
+      h.endsWith('.audio.com') ||
+      h === 'player.odycdn.com' ||
+      h.endsWith('.odycdn.com');
     return allowed ? parsed.toString() : null;
   } catch {
     return null;
@@ -1693,7 +1708,7 @@ async function resolveDailymotionFullTrack(
         const searchRes = await fetch(
           `https://api.dailymotion.com/videos?search=${encodeURIComponent(
             query
-          )}&fields=id,title,duration,channel,owner.screenname,description&limit=20`,
+          )}&fields=id,title,duration,channel,owner.screenname,description,tags&limit=20`,
           { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(6500) }
         );
         if (!searchRes.ok) continue;
@@ -1704,6 +1719,7 @@ async function resolveDailymotionFullTrack(
             duration?: number;
             channel?: string;
             description?: string;
+            tags?: string[];
             'owner.screenname'?: string;
           }>;
         };
@@ -1718,10 +1734,12 @@ async function resolveDailymotionFullTrack(
           const dur = Math.round(Number(item.duration) || 0);
           const candTitle = item.title || '';
           const candOwner = item['owner.screenname'] || '';
+          const tagList = Array.isArray(item.tags) ? item.tags.join(' ') : '';
 
           const evaluation = scoreTrackCandidate(matchReq, {
             title: candTitle,
             uploader: candOwner,
+            tagList,
             description: item.description || '',
             durationSec: dur,
             extraBonus: dmChannel === 'music' ? 16 : 0,
@@ -2234,7 +2252,7 @@ interface ResolvedServerStream {
   title: string;
   uploader: string;
   isRemix: boolean;
-  source: 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter' | 'audius' | 'archive';
+  source: 'soundcloud' | 'hearthis' | 'dailymotion' | 'peertube' | 'ccmixter' | 'audius' | 'archive' | 'audiocom' | 'odysee';
   protocol: 'direct' | 'hls';
   mimeHint?: string;
   bitrateKbps?: number;
@@ -2393,8 +2411,9 @@ async function resolveArchiveFullTrack(
   const safeTitle = cleanedTitle.replace(/["'()]/g, ' ').trim();
   if (!safeTitle) return null;
 
-  const exclusions =
-    '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow)';
+  const exclusions = allowLive
+    ? '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow OR radioprograms OR radioshowarchive OR radiostationarchives)'
+    : '-collection:(librivox OR audio_bookspoetry OR oldtimeradio OR podcasts OR radioshow OR radioprograms OR radioshowarchive OR radiostationarchives OR etree)';
   const plainArtist = normalizeTrackText(safeArtist);
   const plainTitle = normalizeTrackText(safeTitle);
   const queries = Array.from(
@@ -2409,22 +2428,37 @@ async function resolveArchiveFullTrack(
 
   try {
     const seenIds = new Set<string>();
-    const docs: Array<{ identifier?: string; title?: string; creator?: string | string[] }> = [];
+    const docs: Array<{
+      identifier?: string;
+      title?: string;
+      creator?: string | string[];
+      collection?: string | string[];
+    }> = [];
     for (const q of queries) {
       const sRes = await fetch(
         `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
           q
-        )}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=8&output=json`,
+        )}&fl[]=identifier,title,creator,collection,downloads&sort[]=downloads+desc&rows=8&output=json`,
         { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(5000) }
       );
       if (!sRes.ok) continue;
       const json = (await sRes.json()) as {
-        response?: { docs?: Array<{ identifier?: string; title?: string; creator?: string | string[] }> };
+        response?: {
+          docs?: Array<{
+            identifier?: string;
+            title?: string;
+            creator?: string | string[];
+            collection?: string | string[];
+          }>;
+        };
       };
       for (const d of json.response?.docs ?? []) {
+        const colList = Array.isArray(d.collection) ? d.collection : d.collection ? [d.collection] : [];
+        const isLiveArchiveCol = colList.some((c) => /^(etree|radioprograms|radioshowarchive|radiostationarchives|radioshow|live_music_archive)$/i.test(String(c)));
         if (
           !d.identifier ||
           seenIds.has(d.identifier) ||
+          (!allowLive && isLiveArchiveCol) ||
           SPOKEN_OR_NON_MUSIC_RE.test(d.title ?? '') ||
           (!/\b(instrumental|karaoke)\b/i.test(title) &&
             /\b(instrumentalstv|karaoke|instrumental\s+album)\b/i.test(`${d.identifier} ${d.title ?? ''}`))
@@ -2448,7 +2482,13 @@ async function resolveArchiveFullTrack(
         return {
           doc: d,
           meta: (await mr.json()) as {
-            metadata?: { title?: string; creator?: string | string[] };
+            metadata?: {
+              title?: string;
+              creator?: string | string[];
+              description?: string | string[];
+              subject?: string | string[];
+              collection?: string | string[];
+            };
             files?: Array<{ name?: string; title?: string; length?: string | number; size?: string | number }>;
           },
         };
@@ -2459,9 +2499,24 @@ async function resolveArchiveFullTrack(
     for (const settled of metaResults) {
       if (settled.status !== 'fulfilled' || !settled.value?.meta) continue;
       const { doc, meta: itemMeta } = settled.value;
+      const metaCols = Array.isArray(itemMeta.metadata?.collection)
+        ? itemMeta.metadata!.collection
+        : itemMeta.metadata?.collection
+        ? [itemMeta.metadata.collection]
+        : [];
+      if (
+        !allowLive &&
+        metaCols.some((c) => /^(etree|radioprograms|radioshowarchive|radiostationarchives|radioshow|live_music_archive)$/i.test(String(c)))
+      ) {
+        continue;
+      }
       const itemTitle = String(itemMeta.metadata?.title ?? doc.title ?? '');
       const creatorRaw = itemMeta.metadata?.creator ?? doc.creator ?? '';
       const itemCreator = Array.isArray(creatorRaw) ? creatorRaw.join(' ') : String(creatorRaw);
+      const descRaw = itemMeta.metadata?.description ?? '';
+      const itemDesc = Array.isArray(descRaw) ? descRaw.join(' ') : String(descRaw);
+      const subjRaw = itemMeta.metadata?.subject ?? '';
+      const itemSubj = Array.isArray(subjRaw) ? subjRaw.join(' ') : String(subjRaw);
 
       for (const file of itemMeta.files ?? []) {
         if (!file.name) continue;
@@ -2497,6 +2552,8 @@ async function resolveArchiveFullTrack(
           title: fileTitle || itemTitle,
           uploader: itemCreator,
           albumTitle: itemTitle,
+          tagList: itemSubj,
+          description: itemDesc,
           durationSec: dur,
           extraBonus: formatBonus,
         });
@@ -2539,6 +2596,306 @@ async function resolveArchiveFullTrack(
       }
     }
     return best;
+  } catch {
+    return null;
+  }
+}
+
+const SERVER_AUDIOCOM_BLOCKED_CATEGORIES_RE =
+  /\b(podcast|voice\s*over|audiobook|audiolibro|sound\s*effect|sfx|speech|radio|interview|entrevista|comedy|asmr|meditation|lecture|sermon|news|noticias|story|historia|tutorial|lesson)\b/i;
+
+// --- Open catalog 8: Audio.com (direct full-length S3 MP3, zero API key) ---
+async function resolveAudioComFullTrack(
+  artist: string,
+  title: string,
+  targetDuration: number,
+  allowLive = false,
+  meta?: ServerMatchMeta
+): Promise<ResolvedServerStream | null> {
+  const targetDur = targetDuration > 55 ? Math.round(targetDuration) : 0;
+  const matchReq: TrackMatchRequest = {
+    artist,
+    title,
+    albumTitle: meta?.albumTitle,
+    durationSec: targetDur,
+    allowLive,
+    isrc: meta?.isrc,
+    mbid: meta?.mbid,
+    alternateArtists: meta?.alternateArtists,
+  };
+  const { primary, retry } = buildExpandedSearchQueries(artist, title, meta?.alternateArtists);
+  if (primary.length === 0) return null;
+
+  try {
+    let best: ResolvedServerStream | null = null;
+    const seenIds = new Set<string>();
+
+    const runQueries = async (queries: string[]) => {
+      for (const query of queries) {
+        const res = await fetch(
+          `https://api.audio.com/search?query=${encodeURIComponent(query)}&limit=25`,
+          { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(5500) }
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          items?: Array<{
+            id?: string;
+            type?: string;
+            model?: {
+              id?: string;
+              title?: string;
+              author?: string;
+              username?: string;
+              category_name?: string;
+              description?: string;
+              tags?: string[];
+              play?: { duration?: number; url?: string };
+            };
+          }>;
+        };
+        const items = Array.isArray(json.items) ? json.items : [];
+        for (const entry of items) {
+          const m = entry?.model;
+          const id = String(m?.id || entry?.id || '');
+          const rawUrl = m?.play?.url || '';
+          const candTitle = (m?.title || '').trim();
+          if (!id || seenIds.has(id) || !candTitle || !rawUrl) continue;
+          const allowedUrl = validateAllowedAudioStreamUrl(rawUrl);
+          if (!allowedUrl) continue;
+          seenIds.add(id);
+
+          const categoryName = (m?.category_name || '').trim();
+          if (categoryName && SERVER_AUDIOCOM_BLOCKED_CATEGORIES_RE.test(categoryName)) continue;
+          if (!allowLive && /\b(cover|tribute|tributo|karaoke|live|directo|en vivo)\b/i.test(categoryName)) {
+            continue;
+          }
+
+          const dur = Math.round((Number(m?.play?.duration) || 0) / 1000);
+          if (!isDurationWithinBounds(dur, targetDur)) continue;
+
+          const candUser = (m?.author || m?.username || '').trim();
+          const tagList = Array.isArray(m?.tags) ? m!.tags!.join(' ') : '';
+          const desc = (m?.description || '').trim();
+          if (SPOKEN_OR_NON_MUSIC_RE.test(`${candTitle} ${categoryName}`)) continue;
+
+          const evaluation = scoreTrackCandidate(matchReq, {
+            title: candTitle,
+            uploader: candUser,
+            genre: categoryName,
+            tagList,
+            description: desc,
+            durationSec: dur,
+            extraBonus: /\bmusic\b/i.test(categoryName) ? 6 : 0,
+          });
+          if (!evaluation.accepted) continue;
+
+          if (
+            !best ||
+            (evaluation.isAlt === best.isRemix
+              ? evaluation.score > best.score
+              : !evaluation.isAlt)
+          ) {
+            best = {
+              url: allowedUrl,
+              duration: dur,
+              title: candTitle,
+              uploader: candUser || artist || 'Audio.com',
+              isRemix: evaluation.isAlt,
+              source: 'audiocom',
+              protocol: 'direct',
+              mimeHint: 'audio/mpeg',
+              bitrateKbps: 192,
+              score: Math.round(evaluation.score),
+              confidence: evaluation.confidence,
+              isrcMatch: evaluation.isIsrcMatch,
+            };
+          }
+        }
+        if (best && !best.isRemix && best.confidence === 'exact') break;
+      }
+    };
+
+    await runQueries(primary.slice(0, 2));
+    if (!best && retry.length > 0) await runQueries(retry.slice(0, 1));
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+// --- Open catalog 9: Odysee / LBRY decentralized network (zero API key, fallback MP4/audio) ---
+async function resolveOdyseeFullTrack(
+  artist: string,
+  title: string,
+  targetDuration: number,
+  allowLive = false,
+  meta?: ServerMatchMeta
+): Promise<ResolvedServerStream | null> {
+  const targetDur = targetDuration > 55 ? Math.round(targetDuration) : 0;
+  const matchReq: TrackMatchRequest = {
+    artist,
+    title,
+    albumTitle: meta?.albumTitle,
+    durationSec: targetDur,
+    allowLive,
+    isrc: meta?.isrc,
+    mbid: meta?.mbid,
+    alternateArtists: meta?.alternateArtists,
+  };
+  const { primary } = buildExpandedSearchQueries(artist, title, meta?.alternateArtists);
+  if (primary.length === 0) return null;
+
+  try {
+    const uris: string[] = [];
+    const seenUri = new Set<string>();
+    for (const query of primary.slice(0, 2)) {
+      const sRes = await fetch(
+        `https://lighthouse.odysee.tv/search?s=${encodeURIComponent(query)}&size=10&mediaType=audio,video`,
+        { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) }
+      );
+      if (!sRes.ok) continue;
+      const hits = (await sRes.json()) as Array<{ name?: string; claimId?: string }>;
+      if (!Array.isArray(hits)) continue;
+      for (const hit of hits) {
+        if (!hit?.name || !hit?.claimId) continue;
+        const uri = `lbry://${hit.name}#${hit.claimId}`;
+        if (!seenUri.has(uri)) {
+          seenUri.add(uri);
+          uris.push(uri);
+        }
+      }
+      if (uris.length >= 12) break;
+    }
+    if (uris.length === 0) return null;
+
+    const batchUris = uris.slice(0, 12);
+    const odyHeaders = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Origin: 'https://odysee.com',
+      Referer: 'https://odysee.com/',
+      'User-Agent': USER_AGENT,
+    };
+    const rRes = await fetch('https://api.na-backend.odysee.com/api/v1/proxy', {
+      method: 'POST',
+      headers: odyHeaders,
+      body: JSON.stringify({ method: 'resolve', params: { urls: batchUris } }),
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!rRes.ok) return null;
+    const rJson = (await rRes.json()) as {
+      result?: Record<
+        string,
+        {
+          error?: unknown;
+          signing_channel?: { name?: string; value?: { title?: string } };
+          value?: {
+            title?: string;
+            description?: string;
+            tags?: string[];
+            fee?: { amount?: string | number };
+            source?: { media_type?: string; sd_hash?: string };
+            video?: { duration?: number };
+            audio?: { duration?: number };
+          };
+        }
+      >;
+    };
+    const claims = rJson?.result;
+    if (!claims || typeof claims !== 'object') return null;
+
+    const candidates: Array<{
+      uri: string;
+      title: string;
+      uploader: string;
+      duration: number;
+      isAlt: boolean;
+      score: number;
+      confidence: TrackMatchEvaluation['confidence'];
+      isrcMatch: boolean;
+      mediaType: string;
+    }> = [];
+
+    for (const uri of batchUris) {
+      const claim = claims[uri];
+      if (!claim || claim.error || !claim.value?.source?.sd_hash) continue;
+      const feeAmt = Number(claim.value.fee?.amount || 0);
+      if (Number.isFinite(feeAmt) && feeAmt > 0) continue;
+      const mediaType = String(claim.value.source.media_type || '').toLowerCase();
+      if (!mediaType.startsWith('audio/') && mediaType !== 'video/mp4') continue;
+      const candTitle = String(claim.value.title || '').trim();
+      if (!candTitle) continue;
+      const dur = Math.round(Number(claim.value.video?.duration || claim.value.audio?.duration || 0));
+      if (!isDurationWithinBounds(dur, targetDur)) continue;
+      const candUser = String(claim.signing_channel?.value?.title || claim.signing_channel?.name || '').trim();
+      const tagList = Array.isArray(claim.value.tags) ? claim.value.tags.join(' ') : '';
+      const desc = String(claim.value.description || '').trim();
+      if (SPOKEN_OR_NON_MUSIC_RE.test(candTitle)) continue;
+
+      const isAv1 = /\bav1\b/i.test(uri);
+      const evaluation = scoreTrackCandidate(matchReq, {
+        title: candTitle,
+        uploader: candUser,
+        tagList,
+        description: desc,
+        durationSec: dur,
+        extraBonus: mediaType.startsWith('audio/') ? 2 : isAv1 ? -14 : -10,
+      });
+      if (!evaluation.accepted) continue;
+      candidates.push({
+        uri,
+        title: candTitle,
+        uploader: candUser || artist || 'Odysee',
+        duration: dur,
+        isAlt: evaluation.isAlt,
+        score: Math.round(evaluation.score),
+        confidence: evaluation.confidence,
+        isrcMatch: evaluation.isIsrcMatch,
+        mediaType,
+      });
+    }
+
+    candidates.sort((a, b) => {
+      if (a.isAlt !== b.isAlt) return a.isAlt ? 1 : -1;
+      return b.score - a.score;
+    });
+
+    for (const cand of candidates.slice(0, 2)) {
+      const gRes = await fetch('https://api.na-backend.odysee.com/api/v1/proxy', {
+        method: 'POST',
+        headers: odyHeaders,
+        body: JSON.stringify({ method: 'get', params: { uri: cand.uri, save_file: false } }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!gRes.ok) continue;
+      const gJson = (await gRes.json()) as { result?: { streaming_url?: string } };
+      const rawUrl = gJson?.result?.streaming_url || '';
+      const allowedUrl = validateAllowedAudioStreamUrl(rawUrl);
+      if (!allowedUrl) continue;
+
+      const headRes = await fetch(allowedUrl, {
+        method: 'HEAD',
+        headers: { Referer: 'https://odysee.com/', 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!headRes.ok) continue;
+
+      return {
+        url: allowedUrl,
+        duration: cand.duration,
+        title: cand.title,
+        uploader: cand.uploader,
+        isRemix: cand.isAlt,
+        source: 'odysee',
+        protocol: 'direct',
+        mimeHint: cand.mediaType.startsWith('audio/') ? cand.mediaType : 'video/mp4',
+        bitrateKbps: 128,
+        score: cand.score,
+        confidence: cand.confidence,
+        isrcMatch: cand.isrcMatch,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
